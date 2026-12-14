@@ -55,6 +55,8 @@ jobs:
         run: |
           # OAuth lease tests use the data directory normally created at desktop startup.
           mkdir -p -m 700 "$HOME/.zcode/v2"
+          # The headless runner has no Secret Service. Use an ephemeral key for test data.
+          export ZCODE_CREDENTIAL_SECRET="$(openssl rand -hex 32)"
           pnpm --filter @zcode/adapters exec vitest run --maxWorkers=1 --no-file-parallelism \
             tests/mcp.test.ts tests/mcp-connection-pool.test.ts tests/session-store-fork-source.test.ts
           pnpm --filter @zcode/adapters exec vitest run --maxWorkers=1 \
