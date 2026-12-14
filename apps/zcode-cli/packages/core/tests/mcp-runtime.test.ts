@@ -849,6 +849,48 @@ describe("AgentRuntime MCP integration", () => {
     else expect(after).toBe(before);
   });
 
+  it.each(["preview", "compact"])(
+    "does not block interactive %s on a slow server",
+    async (path) => {
+      const startup = deferred<McpConnectionSnapshot>();
+      const calls: string[][] = [];
+      const runtime = createTestAgentRuntime(
+        createSessionId(`runtime-mcp-pending-${path}`),
+        {
+          mode: "build",
+          titleGeneration: { enabled: false },
+          mcp: {
+            enabled: true,
+            servers: { local: { type: "stdio", command: "node", args: ["server.js"] } },
+          },
+        },
+        {
+          eventStore: createTestSessionEventStore(),
+          mcpPort: createSnapshotMcpPort(
+            { local: { status: mcpStatus("connecting") } },
+            {
+              connectConfiguredServers: () => startup.promise,
+            },
+          ),
+          mcpStartupPolicy: "background",
+          modelAdapter: createStopModelAdapter(calls),
+        },
+      );
+      try {
+        if (path === "preview") {
+          expect((await runtime.getContextComposition())?.phase).toBe("draft-preview");
+        } else {
+          await runtime.executeTurn("first setup");
+          await runtime.executeTurn("second setup");
+          await runtime.executeTurn("/compact");
+          expect(calls.length).toBeGreaterThanOrEqual(3);
+        }
+      } finally {
+        startup.resolve(emptyMcpSnapshot());
+      }
+    },
+  );
+
   it("does not wait for MCP startup on a background request without cache", async () => {
     const sessionId = createSessionId("runtime-mcp-background-cold");
     const toolNames: string[][] = [];

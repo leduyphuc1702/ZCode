@@ -2,6 +2,8 @@
 
 ## 合同
 
+交互式上下文预览及手动 compact 和交互首轮一样只读当前快照。自动任务与阻塞策略不变。每步重新检查权限与服务器状态；仅相同描述符对象和相同非空 toolsVersion 允许复用序列化结果。配置、授权、执行和实时工具校验不走此缓存。
+
 交互 session 在后台启动 MCP，首请求只读取已发布的内存快照。headless、automation 和闲时任务保留首发等待。连接就绪不会自行发起模型请求。ToolSearch 开启时，仍在连接的 server 写在公告里；ToolSearch 关闭时没有公告，由 `WaitForMcpServers` 工具和执行器等待告诉模型（见「请求与搜索」）。
 
 ```mermaid

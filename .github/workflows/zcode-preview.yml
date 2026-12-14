@@ -54,7 +54,8 @@ jobs:
       - name: Verify compact requests and recovery
         run: |
           pnpm --filter @zcode/core exec vitest run --maxWorkers=1 --no-file-parallelism \
-            tests/runtime-compact.test.ts tests/compact-summary-model-request.test.ts tests/compact-policy.test.ts
+            tests/runtime-compact.test.ts tests/compact-summary-model-request.test.ts tests/compact-policy.test.ts \
+            tests/mcp-runtime.test.ts tests/mcp-server-wait.test.ts tests/context-composition/runtime.test.ts
       - name: Test process lifecycle, history and reconnects
         run: |
           # OAuth lease tests use the data directory normally created at desktop startup.
