@@ -656,7 +656,7 @@ describe("AgentRuntime manual compact", () => {
     await runtime.executeTurn("second compact thinking setup");
     await runtime.executeTurn("/compact");
 
-    // 摘要上限等于 Auto Compact reserve：min(默认 32K, max(21K, 200K × 8%)) = 21K。
+    // 默认模型声明 32K，预留 21K 不限制摘要请求。
     expect(requests.find((request) => request.isCompact)?.maxOutputTokens).toBe(32_000);
   });
 

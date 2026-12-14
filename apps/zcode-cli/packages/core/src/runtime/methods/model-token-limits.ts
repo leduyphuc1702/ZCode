@@ -16,9 +16,7 @@ export function resolveNormalRequestMaxOutputTokens(input: {
 }
 
 /**
- * Auto Compact、Microcompact 与 Compact summary 共用的策略配置。
- * 修复原因：摘要上限改为 Auto Compact reserve 后，三处必须读同一份窗口与输出上限；
- * 否则 compact 配置覆盖窗口时，触发阈值和摘要上限会按两套数计算。
+ * Auto Compact、Microcompact 共用的触发策略。摘要请求的输出预算独立计算。
  */
 export function resolveAutoCompactPolicyConfig(
   runtime: Pick<AgentRuntimeInternal, "config">,
