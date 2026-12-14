@@ -301,7 +301,7 @@ async function handleCompactSummaryStreamFailure(
     },
   };
   return runWithModelInvocationContext(invocationContext(fallbackRequest), () =>
-    input.model.generateText(cleanRequest(fallbackRequest)),
+    input.model.generateText(cleanRequest(input.model, fallbackRequest)),
   );
 }
 
@@ -310,18 +310,27 @@ function compactModelStream(
   request: CompactSummaryModelRequest,
 ): AsyncIterable<ModelStreamEvent> {
   return runWithModelInvocationContext(invocationContext(request), () =>
-    input.model.streamText(cleanRequest(request)),
+    input.model.streamText(cleanRequest(input.model, request)),
   );
 }
 
-function cleanRequest(request: CompactSummaryModelRequest) {
+function cleanRequest(model: Model, request: CompactSummaryModelRequest) {
+  // #1586 只为摘要覆盖推理档位；流式和非流式共用，不改会话模型。
+  const useMedium = model.options.reasoningLevel !== "disabled" &&
+    model.options.reasoningLevel !== "none" &&
+    model.optionSpecs.reasoningLevel?.values.includes("medium");
   return {
     messages: request.messages,
     tools: request.tools,
     toolSearchEnabled: request.toolSearchEnabled,
     abortSignal: request.abortSignal,
-    ...(request.maxOutputTokens !== undefined
-      ? { options: { maxOutputTokens: request.maxOutputTokens } }
+    ...(request.maxOutputTokens !== undefined || useMedium
+      ? {
+          options: {
+            ...(request.maxOutputTokens !== undefined ? { maxOutputTokens: request.maxOutputTokens } : {}),
+            ...(useMedium ? { reasoningLevel: "medium" } : {}),
+          },
+        }
       : {}),
   };
 }
