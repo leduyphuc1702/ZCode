@@ -105,6 +105,11 @@ export async function runOfficialMcpRoutingRuntime(artifactDir: string): Promise
         assert(exited.length > previousExits, "MCP status lane did not exit after idle timeout");
       };
       await waitForIdleExit();
+      // 探测进程已回收、尚未重建时，聊天进程也必须仍是同一实例。
+      assert.deepEqual(
+        await service.getWorkspaceRuntimeIdentity({ workspacePath: workspaceA }),
+        chatBefore,
+      );
       await connected(workspaceA);
       assert.deepEqual(
         await service.getWorkspaceRuntimeIdentity({ workspacePath: workspaceA }),
