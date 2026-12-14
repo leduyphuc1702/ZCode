@@ -44,7 +44,8 @@ jobs:
       - name: Install pinned workspace dependencies
         run: |
           npm install --global pnpm@10.33.2
-          pnpm install --frozen-lockfile --ignore-scripts
+          # Retry the hoisted esbuild rename once from the populated pnpm store.
+          pnpm install --frozen-lockfile --ignore-scripts || pnpm install --offline --frozen-lockfile --ignore-scripts
       - name: Build CLI dependencies and type-check
         run: |
           pnpm exec tsc -b packages/shared
@@ -95,7 +96,7 @@ jobs:
           test "$(uname -m)" = arm64
           test -s "$WASM_DIR/replay_codec.wasm"
           npm install --global pnpm@10.33.2
-          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts || pnpm install --offline --frozen-lockfile --ignore-scripts
           node node_modules/electron/install.js
           pnpm --filter @zcode/desktop run postinstall
       - name: Build the Apple Silicon desktop app
