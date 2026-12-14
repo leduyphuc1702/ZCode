@@ -52,6 +52,8 @@ jobs:
           pnpm typecheck
       - name: Test process lifecycle, history and reconnects
         run: |
+          # OAuth lease tests use the data directory normally created at desktop startup.
+          mkdir -p -m 700 "$HOME/.zcode/v2"
           pnpm --filter @zcode/adapters exec vitest run --maxWorkers=1 --no-file-parallelism \
             tests/mcp.test.ts tests/mcp-connection-pool.test.ts tests/session-store-fork-source.test.ts
           pnpm --filter @zcode/adapters exec vitest run --maxWorkers=1 \
