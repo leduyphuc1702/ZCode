@@ -895,6 +895,71 @@ describe("AgentRuntime MCP integration", () => {
     expect(runtime.getToolRegistry().get("mcp__a__alpha")).not.toBe(entry);
   });
 
+  it.each(["off", "pending", "ready"])(
+    "measures first and warm provider dispatch with MCP %s",
+    async (state) => {
+      const starts: number[] = [];
+      let sent = 0;
+      const ready = state === "ready";
+      const tools = Array.from({ length: 96 }, (_, index) => ({
+        serverName: "local",
+        toolName: `lookup_${index}`,
+        inputSchema: {
+          type: "object",
+          properties: { query: { type: "string", description: "token ".repeat(100) } },
+        },
+      }));
+      const startup = deferred<McpConnectionSnapshot>();
+      const runtime = createTestAgentRuntime(
+        createSessionId(`runtime-dispatch-${state}`),
+        {
+          mode: "build",
+          titleGeneration: { enabled: false },
+          mcp: {
+            enabled: state !== "off",
+            servers: { local: { type: "stdio", command: "node", args: [] } },
+          },
+        },
+        {
+          eventStore: createTestSessionEventStore(),
+          mcpStartupPolicy: "background",
+          ...(state === "off"
+            ? {}
+            : {
+                mcpPort: createSnapshotMcpPort(
+                  {
+                    local: ready
+                      ? { status: mcpStatus("connected"), tools, toolsVersion: "v1" }
+                      : { status: mcpStatus("connecting") },
+                  },
+                  { connectConfiguredServers: () => startup.promise },
+                ),
+              }),
+          modelFactory: createTestModelFactory({
+            async generateText(request) {
+              starts.push(performance.now() - sent);
+              return stopModelResult(request);
+            },
+          }),
+        },
+      );
+      if (ready) startup.resolve({ statuses: { local: mcpStatus("connected") }, tools });
+      try {
+        for (let i = 0; i < 6; i++) {
+          sent = performance.now();
+          await runtime.executeTurn(`query ${i}`);
+        }
+        expect(starts).toHaveLength(6);
+        const warm = starts.slice(1).sort((a, b) => a - b);
+        process.stdout.write(
+          `MCP timings (ms) ${state}: first=${starts[0]?.toFixed(1)}, warmMedian=${warm[2]?.toFixed(1)}\n`,
+        );
+      } finally {
+        startup.resolve(emptyMcpSnapshot());
+      }
+    },
+  );
+
   it.each(["preview", "compact"])(
     "does not block interactive %s on a slow server",
     async (path) => {
