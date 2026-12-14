@@ -657,7 +657,7 @@ describe("AgentRuntime manual compact", () => {
     await runtime.executeTurn("/compact");
 
     // 摘要上限等于 Auto Compact reserve：min(默认 32K, max(21K, 200K × 8%)) = 21K。
-    expect(requests.find((request) => request.isCompact)?.maxOutputTokens).toBe(21_000);
+    expect(requests.find((request) => request.isCompact)?.maxOutputTokens).toBe(32_000);
   });
 
   it("runs compact stream-first, links the non-stream fallback, and keeps the stream hidden", async () => {
@@ -3177,6 +3177,38 @@ describe("AgentRuntime manual compact", () => {
     },
   );
 
+  it("bounds automatic empty length reselections across a long history", async () => {
+    let summaries = 0;
+    let turns = 0;
+    const runtime = createTestAgentRuntime(
+      createSessionId("runtime-auto-compact-budget"),
+      {
+        compact: { bufferTokens: 10, contextWindow: 120, summaryReserveTokens: 0 },
+        maxOutputTokens: 1,
+        systemPrompt: "Compact a long conversation.",
+      },
+      {
+        eventStore: createTestSessionEventStore(),
+        modelFactory: createTestModelFactory(
+          withStreamTextFromGenerateText({
+            async generateText(request) {
+              if (providerContentToText(request.messages.at(-1)?.content).includes("create a detailed summary")) {
+                summaries++;
+                return { finishReason: "length", text: "", usage: { inputTokens: 1, outputTokens: 0, totalTokens: 1 } };
+              }
+              turns++;
+              const inputTokens = turns === 9 ? 115 : 3;
+              return { finishReason: "stop", text: "ready", usage: { inputTokens, outputTokens: 1, totalTokens: inputTokens + 1 } };
+            },
+          }) as never,
+        ),
+      },
+    );
+    for (let i = 0; i < 9; i++) await runtime.executeTurn(`setup ${i}`);
+    await runtime.executeTurn("continue");
+    expect(summaries).toBe(3);
+  });
+
   it.each([
     {
       caseId: "OTB02",
@@ -3184,9 +3216,13 @@ describe("AgentRuntime manual compact", () => {
       modelMaxOutputTokens: 16_000,
     },
     {
+      caseId: "350K",
+      expectedSummaryMaxOutputTokens: 128_000,
+      modelMaxOutputTokens: 128_000,
+    },
+    {
       caseId: "OTB03",
-      // 摘要上限等于 Auto Compact reserve：min(64K, max(21K, 200K × 8%)) = 21K。
-      expectedSummaryMaxOutputTokens: 21_000,
+      expectedSummaryMaxOutputTokens: 64_000,
       modelMaxOutputTokens: 64_000,
     },
   ])(
@@ -3198,13 +3234,14 @@ describe("AgentRuntime manual compact", () => {
       const runtime = createTestAgentRuntime(
         sessionId,
         {
-          maxOutputTokens: modelMaxOutputTokens,
+          compact: { contextWindow: 350_000 },
           systemPrompt: "You are a compact max output test agent.",
         },
         {
           eventStore: createTestSessionEventStore(),
           modelFactory: createTestModelFactory(
             withStreamTextFromGenerateText({
+              maxOutputTokens: modelMaxOutputTokens,
               async generateText(request) {
                 const lastContent = providerContentToText(request.messages.at(-1)?.content);
                 if (lastContent.includes("create a detailed summary")) {
@@ -3236,7 +3273,7 @@ describe("AgentRuntime manual compact", () => {
     },
   );
 
-  it("uses the auto compact reserve for every compact summary attempt regardless of provider usage", async () => {
+  it("keeps the declared summary budget across retries regardless of stale usage", async () => {
     const compactMaxOutputTokens: Array<number | undefined> = [];
     let compactAttempts = 0;
     const logger = {
@@ -3295,9 +3332,7 @@ describe("AgentRuntime manual compact", () => {
     await runtime.executeTurn("third reserve setup");
     await runtime.executeTurn("/compact");
 
-    // 摘要上限等于 Auto Compact reserve：min(128K, max(21K, 1M × 8%)) = 80K，
-    // 不读 provider usage，截断重试前后保持不变。
-    expect(compactMaxOutputTokens).toEqual([80_000, 80_000]);
+    expect(compactMaxOutputTokens).toEqual([128_000, 128_000]);
     // 正常 stop 结束的摘要不记输出上限告警。
     expect(
       logger.warn.mock.calls.some((call) => call[1]?.event === "compact.summary.output_limit"),
@@ -3361,7 +3396,7 @@ describe("AgentRuntime manual compact", () => {
         .find((context) => context?.event === "compact.summary.output_limit");
       expect(warning).toMatchObject({
         finishReason,
-        outputBudget: { limit: 21_000, output: 21_000, reasoning: 12_000 },
+        outputBudget: { limit: 32_000, output: 21_000, reasoning: 12_000 },
         textLength: truncatedSummary.length,
         trigger: CompactTrigger.Manual,
       });
@@ -3649,7 +3684,7 @@ describe("AgentRuntime manual compact", () => {
     expect(postCompactContext).not.toContain("first empty length compact setup");
   });
 
-  it("stops compact prompt-too-long retries after three older-round truncations", async () => {
+  it("limits manual compact to three requests including the initial request", async () => {
     const sessionId = createSessionId("runtime-compact-ptl-retry-limit");
     const eventStore = createTestSessionEventStore();
     const requests: Array<"compact" | "normal"> = [];
@@ -3699,8 +3734,8 @@ describe("AgentRuntime manual compact", () => {
       .map((payload) => payload.compactPromptTooLongRetry);
     const turnError = events.find((event) => event.type === SessionEventType.TurnError);
 
-    expect(requests.filter((request) => request === "compact")).toHaveLength(4);
-    expect(compactModelRetries).toEqual([0, 1, 2, 3]);
+    expect(requests.filter((request) => request === "compact")).toHaveLength(3);
+    expect(compactModelRetries).toEqual([0, 1, 2]);
     expect(turnError?.payload).toMatchObject({
       error: { type: CoreErrorType.ModelContextExceeded },
     });
