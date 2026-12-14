@@ -1,5 +1,7 @@
 # Tool Change Chain Spec
 
+Bash 进度预览只在 CLI 续传日志的副本中允许无损压缩。执行、权限、事件、投影、在线推送及模型输入不变；桌面与手机重连须还原相同的短预览和完整预览。
+
 工具 schema、顺序与描述是固定字节（tools 段字节进入缓存前缀）：`@zcode/contracts` 里的工具 JSON Schema 都由
 `toToolJsonSchema` 生成，规则见下面「工具 JSON Schema 生成」；core 里的会话控制工具与 ReadTopicResource 直接调用
 zod 的 `toJSONSchema`，ReplyToChannel 的输入 schema 是手写的。属性声明顺序不变；ToolSearch 输入 schema 走同一入口。

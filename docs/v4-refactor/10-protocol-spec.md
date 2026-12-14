@@ -1684,6 +1684,10 @@ type ConversationTelemetryFact = ConversationTelemetryFactBase &
 | query 超时                                | conversation 域 10s；workspace 部署类操作由该域自定义（G-14）             | §7                    |
 | attachment 单个上限 / 未引用 TTL          | 20 MiB / 24h                                                              | §6.5                  |
 
+CLI 可在内存续传日志中单独压缩 Bash 的长输出预览。原始事件 → 权威投影与在线帧不变；
+日志副本 → 恢复原文 → 原有过滤、编码和合并。保留窗始终按压缩前字节计费。
+Rust/Wasm 不可用或压缩收益不足时保留原文。订阅及同订阅恢复若解码失败，整帧改发当前快照，禁止发送部分重放。
+
 ---
 
 ## 9. reasonCode 规范

@@ -1,0 +1,17 @@
+[package]
+name = "replay-codec"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+lz4_flex = { version = "=0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+strip = true
+codegen-units = 1

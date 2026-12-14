@@ -27,6 +27,8 @@ import type {
   ConversationInputAdmission,
   ConversationWireIdentity,
 } from "./contract.js";
+export { retainReplayDeltas, readReplayDeltas, type ReplayDeltas } from "./replay-preview.js";
+
 export class ProjectionPayloadTooLargeError extends Error {
   readonly reasonCode = "proto.payloadTooLarge";
 

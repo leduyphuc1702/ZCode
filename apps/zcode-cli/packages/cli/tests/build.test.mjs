@@ -10,10 +10,20 @@ import {
   assertZodBundleIdentity,
   createZodDedupePlugin,
   readRootPackageVersion,
+  readReplayCodec,
   resolveBuildAliases,
   resolveBuildOptions,
   resolveBuildExternal,
 } from "../scripts/build.mjs";
+
+test("CLI build can run without a Rust toolchain or a replay module", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "zcode-no-replay-"));
+  try {
+    assert.equal(await readReplayCodec(directory), undefined);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 async function withZodFixture(run) {
   const directory = await mkdtemp(join(tmpdir(), "zcode-zod-bundle-"));

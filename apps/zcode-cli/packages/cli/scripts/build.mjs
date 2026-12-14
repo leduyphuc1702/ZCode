@@ -156,6 +156,20 @@ export const resolveBuildAliases = ({
   "@zcode/core": resolve(cliDirectory, "../core/dist/index.js"),
 });
 
+export async function readReplayCodec(root = projectRoot) {
+  const dir = resolve(root, "tools/replay-codec");
+  let wasm;
+  try {
+    wasm = await readFile(resolve(dir, "target/wasm32-unknown-unknown/release/replay_codec.wasm"));
+  } catch (error) {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }
+  if (!WebAssembly.validate(wasm)) throw new Error("Invalid replay_codec.wasm");
+  const license = await readFile(resolve(dir, "LICENSE-lz4_flex"), "utf8");
+  return { base64: wasm.toString("base64"), license };
+}
+
 export const buildCli = async ({
   cliDirectory = cliRoot,
   rootDirectory = projectRoot,
@@ -167,6 +181,7 @@ export const buildCli = async ({
   }),
 } = {}) => {
   const cliVersion = await version;
+  const codec = await readReplayCodec(rootDirectory);
   const outfile = resolve(cliDirectory, "dist/zcode.cjs");
   const sourcemapFile = `${outfile}.map`;
 
@@ -178,11 +193,12 @@ export const buildCli = async ({
 
   await build({
     banner: {
-      js: "#!/usr/bin/env node",
+      js: codec ? `#!/usr/bin/env node\n/*! lz4_flex\n${codec.license}*/` : "#!/usr/bin/env node",
     },
     bundle: true,
     define: {
       __CLI_VERSION__: JSON.stringify(cliVersion),
+      __ZCODE_REPLAY_CODEC__: codec ? JSON.stringify(codec.base64) : "undefined",
     },
     entryPoints: [resolve(cliDirectory, "src/main.ts")],
     // Ink 7 and yoga-layout use top-level await, so the CJS CLI bundle loads the TUI

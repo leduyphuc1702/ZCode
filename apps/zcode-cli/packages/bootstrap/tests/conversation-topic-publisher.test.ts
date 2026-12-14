@@ -5,7 +5,8 @@
 //   3. snapshot 帧 + 后续续流帧 apply 的终态 ≡ 全量直投（恢复协议黄金路径）
 //   4. 重订阅替换语义（R-01）：旧 subId 作废、旧 buffer 清空
 //   5. resync 溢出降级：snapshot 重对齐后续流不断
-import { describe, expect, it } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
 import type {
   EventId,
   SessionEvent,
@@ -237,6 +238,61 @@ describe("subscribe(base) 裁决矩阵", () => {
       expect(resumed.ack.mode).toBe("resume");
       expect(resumed.frame?.fromSeq).toBe(before + 1);
       expect(resumed.frame?.toSeq).toBe(log.events.length);
+    },
+  );
+
+  const codec = new URL(
+    "../../../tools/replay-codec/target/wasm32-unknown-unknown/release/replay_codec.wasm",
+    import.meta.url,
+  );
+  it.skipIf(!existsSync(codec)).each(["continuous", "replayable"] as const)(
+    "Rust replay preserves %s live, resume and same-sub frames or recovers a snapshot",
+    (deliveryProfile) => {
+      const log = makeLog(0);
+      const turn = { turnId: "turn-1" };
+      const tool = { toolCallId: "bash-1", toolName: "Bash" };
+      log.push(SessionEventType.TurnStarted, { turnNumber: 1, input: "test" }, turn);
+      log.push(SessionEventType.ToolCallScheduled, { ...tool, input: { command: "test" } }, turn);
+      log.push(SessionEventType.ToolCallStarted, tool, turn);
+      const base = { logEpoch: "epoch-1", seq: log.events.length };
+      const publisher = publisherWith(log.events);
+      const initial = publisher.subscribe({ connectionId: "live", deliveryProfile });
+      const fullText = "文🙂\r\n".repeat(819) + "\ud800";
+      const outputPreview = {
+        text: fullText.slice(-21),
+        fullText,
+        totalLines: 900,
+        totalBytes: 16000,
+        linesEstimated: true,
+      };
+      vi.stubGlobal("__ZCODE_REPLAY_CODEC__", readFileSync(codec).toString("base64"));
+      try {
+        publisher.ingest(
+          log.push(SessionEventType.ToolCallProgress, { ...tool, outputPreview }, turn),
+        );
+        const live = publisher.flush(initial.ack.subscriptionId)!;
+        expect(live.payload).toMatchObject({ kind: "deltas" });
+        expect(publisher.getSnapshot()).toEqual(authoritativeSnapshot(log.events));
+        const resume = () => publisher.subscribe({ connectionId: "new", base, deliveryProfile });
+        const recover = () => publisher.resyncReserved(initial.ack.subscriptionId, { base });
+        expect(resume().frame?.payload).toEqual(live.payload);
+        const same = recover();
+        expect(same?.reservation?.frame.payload).toEqual(live.payload);
+        same?.reservation?.commit();
+        // 注入损坏，验证两条恢复路径都不会输出残缺的帧。
+        const entries = (publisher as unknown as { log: { deltas: { packed?: Uint8Array } }[] })
+          .log;
+        const packed = entries.at(-1)?.deltas.packed;
+        expect(packed).toBeInstanceOf(Uint8Array);
+        packed!.fill(0);
+        expect(resume().ack.mode).toBe("snapshot");
+        expect(recover()?.reservation?.frame.payload).toEqual({
+          kind: "snapshot",
+          snapshot: publisher.getSnapshot(),
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
     },
   );
 

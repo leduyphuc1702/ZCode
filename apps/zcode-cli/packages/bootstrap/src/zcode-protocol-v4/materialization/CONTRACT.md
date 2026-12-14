@@ -8,3 +8,4 @@
 - hydration 只能修改调用方明确传入的未发布候选。返回字节数表示可提交；返回 null 表示必须丢弃候选并沿原严格重放路径重建。
 - 16 MiB 上限、terminal reserve、批量 actions 预留和真实 UTF-8 测量保持不变。
 - publisher 的公开 class、导入路径及导出函数兼容；本模块不产生新的运行状态 owner。
+- 仅对 publisher 持有的续传副本做可逆编码。Rust 只处理单条预览的 UTF-16 字节，不持有会话、游标或跨调用字典。恢复失败返回 null，publisher 按原快照路径恢复。

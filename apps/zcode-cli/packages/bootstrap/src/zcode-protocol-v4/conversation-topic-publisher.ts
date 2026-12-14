@@ -58,6 +58,9 @@ import {
   hydrateConversationCandidate,
   measureConversationSnapshotBytes,
   measureInputAdmissionBytes,
+  readReplayDeltas,
+  retainReplayDeltas,
+  type ReplayDeltas,
   ProjectionPayloadTooLargeError,
   PROJECTION_TERMINAL_RESERVE_BYTES,
 } from "./materialization/index.js";
@@ -67,7 +70,7 @@ export {
   PROJECTION_TERMINAL_RESERVE_BYTES,
 } from "./materialization/index.js";
 
-type LogEntry = { seq: number; deltas: ConversationDelta[]; bytes: number };
+type LogEntry = { seq: number; deltas: ReplayDeltas; bytes: number };
 
 // 工具输出反复更新时，条数上限挡不住旧版本占满内存。只限制续传日志，不截断在线数据。
 const MAX_REPLAY_LOG_BYTES = 4 * 1024 * 1024;
@@ -470,7 +473,7 @@ export class ConversationTopicPublisher {
 
   private appendDeltas(seq: number, deltas: ConversationDelta[]): void {
     const bytes = coldHydrationJsonByteLength(deltas);
-    this.log.push({ seq, deltas, bytes });
+    this.log.push({ seq, deltas: retainReplayDeltas(deltas), bytes });
     this.logBytes += bytes;
     while (this.log.length > this.retention || this.logBytes > MAX_REPLAY_LOG_BYTES) {
       const evicted = this.log.shift();
@@ -685,7 +688,8 @@ export class ConversationTopicPublisher {
       base.seq >= this.floorSeq &&
       base.seq <= this.currentSeq;
 
-    if (!resumable) {
+    const retained = resumable ? readReplayDeltas(this.log, base.seq) : null;
+    if (!resumable || retained === null) {
       const reservation = this.reserveFrame(
         subscription,
         {
@@ -705,10 +709,7 @@ export class ConversationTopicPublisher {
 
     // resume：保留窗内 (base.seq, current] 重放，与在线续流同一条 filter→编码→coalesce 管线。
     const replay = coalesceConversationDeltas(
-      this.encodeDeltasForSubscription(
-        this.log.flatMap((entry) => (entry.seq > base.seq ? entry.deltas : [])),
-        subscription,
-      ),
+      this.encodeDeltasForSubscription(retained, subscription),
     );
     if (base.seq === this.currentSeq) {
       subscription.sentSeq = base.seq;
@@ -841,7 +842,8 @@ export class ConversationTopicPublisher {
       base.seq >= this.floorSeq &&
       base.seq <= this.currentSeq;
 
-    if (!resumable) {
+    const retained = resumable ? readReplayDeltas(this.log, base.seq) : null;
+    if (!resumable || retained === null) {
       subscription.sentSeq = 0;
       const reservation = this.reserveFrame(
         subscription,
@@ -866,10 +868,7 @@ export class ConversationTopicPublisher {
 
     subscription.sentSeq = base.seq;
     const replay = coalesceConversationDeltas(
-      this.encodeDeltasForSubscription(
-        this.log.flatMap((entry) => (entry.seq > base.seq ? entry.deltas : [])),
-        subscription,
-      ),
+      this.encodeDeltasForSubscription(retained, subscription),
     );
     const reservation = this.reserveFrame(
       subscription,
