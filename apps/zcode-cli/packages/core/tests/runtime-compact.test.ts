@@ -3192,13 +3192,25 @@ describe("AgentRuntime manual compact", () => {
         modelFactory: createTestModelFactory(
           withStreamTextFromGenerateText({
             async generateText(request) {
-              if (providerContentToText(request.messages.at(-1)?.content).includes("create a detailed summary")) {
+              if (
+                providerContentToText(request.messages.at(-1)?.content).includes(
+                  "create a detailed summary",
+                )
+              ) {
                 summaries++;
-                return { finishReason: "length", text: "", usage: { inputTokens: 1, outputTokens: 0, totalTokens: 1 } };
+                return {
+                  finishReason: "length",
+                  text: "",
+                  usage: { inputTokens: 1, outputTokens: 0, totalTokens: 1 },
+                };
               }
               turns++;
               const inputTokens = turns === 9 ? 115 : 3;
-              return { finishReason: "stop", text: "ready", usage: { inputTokens, outputTokens: 1, totalTokens: inputTokens + 1 } };
+              return {
+                finishReason: "stop",
+                text: "ready",
+                usage: { inputTokens, outputTokens: 1, totalTokens: inputTokens + 1 },
+              };
             },
           }) as never,
         ),

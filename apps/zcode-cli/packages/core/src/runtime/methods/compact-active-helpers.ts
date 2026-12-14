@@ -28,21 +28,17 @@ export function createCompactPromptTooLongError(options: {
   cause?: unknown;
   preCompactTokenCount: number;
 }): Error {
-  return createCoreError(
-    CoreErrorType.ModelContextExceeded,
-    COMPACT_PROMPT_TOO_LONG_USER_MESSAGE,
-    {
-      cause: options.cause instanceof Error ? options.cause : undefined,
-      context: {
-        compactPromptTooLongAttempts: options.attempt,
-        preCompactTokenCount: options.preCompactTokenCount,
-      },
-      recoverable: true,
-      // 修复原因：compact 内部已经完成最多 3 次旧轮次截断重试；
-      // 最终仍超窗时不能再被 auto compact 外层重试放大成 3x3。
-      retryable: false,
+  return createCoreError(CoreErrorType.ModelContextExceeded, COMPACT_PROMPT_TOO_LONG_USER_MESSAGE, {
+    cause: options.cause instanceof Error ? options.cause : undefined,
+    context: {
+      compactPromptTooLongAttempts: options.attempt,
+      preCompactTokenCount: options.preCompactTokenCount,
     },
-  );
+    recoverable: true,
+    // 已尝试缩短输入或用尽本次操作的请求预算，
+    // 最终仍超窗时不能再被 auto compact 外层重试放大成 3x3。
+    retryable: false,
+  });
 }
 
 export function createCompactContextExceededFinishError(
@@ -62,7 +58,7 @@ export function createCompactContextExceededFinishError(
   });
 }
 
-function isCompactEmptyLengthFinish(result: RuntimeModelTextResult): boolean {
+export function isCompactEmptyLengthFinish(result: RuntimeModelTextResult): boolean {
   // GLM/Z.AI compact 可能以 length + 空文本完成，真实含义是没有可保存的 summary；
   // 仅在 compact 路径把它归类为超窗压力，复用已有 prompt-too-long 降输入重试。
   return result.finishReason.trim().toLowerCase() === "length" && result.text.trim().length === 0;
@@ -116,6 +112,13 @@ export async function persistCompactTimelineEvent(
  * 修复原因：原来回复里只要有工具调用就整次失败；手动压缩报错，reactive 重新出现超窗错误，
  * 回复里已有的摘要文本也被丢掉。规则见 docs/design/v2/compact/README.md「摘要文本的选取」。
  */
+export function createEmptyCompactSummaryError(): Error {
+  return createCoreError(CoreErrorType.ModelError, "Failed to generate compact summary", {
+    recoverable: true,
+    retryable: true,
+  });
+}
+
 export function formatCompactSummaryOrThrow(
   runtime: AgentRuntimeInternal,
   result: RuntimeModelTextResult,
@@ -136,10 +139,7 @@ export function formatCompactSummaryOrThrow(
   const usable = compactToolCalls.length === 0 || hasCompactSummaryBlock(text);
   const summary = usable ? formatCompactSummary(text) : "";
   if (!summary) {
-    throw createCoreError(CoreErrorType.ModelError, "Failed to generate compact summary", {
-      recoverable: true,
-      retryable: true,
-    });
+    throw createEmptyCompactSummaryError();
   }
   return summary;
 }

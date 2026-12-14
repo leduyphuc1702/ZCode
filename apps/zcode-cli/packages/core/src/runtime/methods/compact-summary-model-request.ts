@@ -60,6 +60,7 @@ interface CompactSummaryStreamState {
 }
 
 interface RunCompactSummaryModelRequestInput {
+  reserveFallback?: () => boolean;
   logger?: Logger;
   model: Model;
   request: CompactSummaryModelRequest;
@@ -271,7 +272,8 @@ async function handleCompactSummaryStreamFailure(
     isModelContextExceededError(error) ||
     isModelMediaTooLargeError(error) ||
     isCompactSummarySetupFailure(error) ||
-    state.committedContentBlock
+    state.committedContentBlock ||
+    input.reserveFallback?.() === false
   ) {
     throw error;
   }
@@ -316,7 +318,8 @@ function compactModelStream(
 
 function cleanRequest(model: Model, request: CompactSummaryModelRequest) {
   // #1586 只为摘要覆盖推理档位；流式和非流式共用，不改会话模型。
-  const useMedium = model.options.reasoningLevel !== "disabled" &&
+  const useMedium =
+    model.options.reasoningLevel !== "disabled" &&
     model.options.reasoningLevel !== "none" &&
     model.optionSpecs.reasoningLevel?.values.includes("medium");
   return {
@@ -327,7 +330,9 @@ function cleanRequest(model: Model, request: CompactSummaryModelRequest) {
     ...(request.maxOutputTokens !== undefined || useMedium
       ? {
           options: {
-            ...(request.maxOutputTokens !== undefined ? { maxOutputTokens: request.maxOutputTokens } : {}),
+            ...(request.maxOutputTokens !== undefined
+              ? { maxOutputTokens: request.maxOutputTokens }
+              : {}),
             ...(useMedium ? { reasoningLevel: "medium" } : {}),
           },
         }
@@ -355,7 +360,6 @@ function isCompactSummarySetupFailure(error: unknown): boolean {
   }
 
   if (streamFailurePhase === "request_setup") {
-
     // 其他同步 setup 或明确 HTTP 拒绝属于原请求错误，不能用第二种 transport 掩盖。
     return context?.httpResponseStatus !== 404;
   }

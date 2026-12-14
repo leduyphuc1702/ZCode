@@ -79,6 +79,8 @@ import {
 import { selectPersistedCompactTail } from "../helpers/compact-preservation.js";
 import {
   createCompactContextExceededFinishError,
+  createEmptyCompactSummaryError,
+  isCompactEmptyLengthFinish,
   createCompactPromptTooLongError,
   formatCompactSummaryOrThrow,
   persistCompactTimelineEvent,
@@ -101,7 +103,7 @@ import { setReadFileStateEntry } from "../../tool/read-file-state.js";
 import { clearPromptSnapshot } from "../helpers/prompt-snapshot.js";
 import { discardPendingSessionStartContext, runCompactSessionStartHooks } from "./hooks.js";
 
-const AUTO_COMPACT_MAX_ATTEMPTS = 3;
+const MAX_COMPACT_REQUESTS = 3;
 
 export async function compactActiveConversation(
   this: AgentRuntimeInternal,
@@ -138,7 +140,7 @@ export async function compactActiveConversation(
   const compactTelemetry = this.agentTelemetry.compaction({
     trigger,
     phase,
-    maxAttempts: AUTO_COMPACT_MAX_ATTEMPTS,
+    maxAttempts: MAX_COMPACT_REQUESTS,
     modelMode: this.config.modelStreaming === "off" ? "non_streaming" : "streaming",
     policyContextWindowTokens: options.compactContextTelemetry?.policyContextWindowTokens,
     thresholdTokens: options.compactContextTelemetry?.thresholdTokens,
@@ -232,7 +234,9 @@ async function compactActiveConversationImpl(
   const preCompactTokenCount = estimateRuntimeEntryTokens(activeEntries, {
     useMidConversationSystem,
   });
-  const maxAttempts = trigger === CompactTrigger.Auto ? AUTO_COMPACT_MAX_ATTEMPTS : 1;
+  const maxAttempts = trigger === CompactTrigger.Auto ? MAX_COMPACT_REQUESTS : 1;
+  // #1587 每次操作只建一个预算，外层重试不能重置重选、截断和传输回退的计数。
+  let remainingRequests = MAX_COMPACT_REQUESTS;
   let attempt = 1;
   const compactTimeline: CompactTimelineContext = {
     operationId: `cmp_${crypto.randomUUID()}`,
@@ -303,6 +307,7 @@ async function compactActiveConversationImpl(
       let compactPromptTooLongAttempts = 0;
       let stripMediaForSummary = false;
       const reselectEntriesAfterPromptTooLong = (cause: unknown): boolean => {
+        if (!remainingRequests) return false;
         const reselected = selectCompactEntriesAfterPromptTooLong({
           currentGroupsPreserved: currentSelection.groupsPreserved,
           entries: activeEntries,
@@ -320,7 +325,7 @@ async function compactActiveConversationImpl(
         return true;
       };
       const truncateEntriesAfterPromptTooLong = (cause: unknown): boolean => {
-        if (!canUseCompactSummaryTruncationFallback(trigger)) return false;
+        if (!remainingRequests || !canUseCompactSummaryTruncationFallback(trigger)) return false;
 
         const truncated = truncateCompactSummaryRequestEntriesAfterPromptTooLong({
           attempt: compactPromptTooLongAttempts,
@@ -429,7 +434,13 @@ async function compactActiveConversationImpl(
         };
 
         try {
+          remainingRequests--;
           result = await runCompactSummaryModelRequest({
+            reserveFallback: () => {
+              if (!remainingRequests) return false;
+              remainingRequests--;
+              return true;
+            },
             logger: this.logger,
             model: compactModel,
             request: compactModelRequest,
@@ -449,7 +460,7 @@ async function compactActiveConversationImpl(
           if (isTurnCancellationError(error, options.abortSignal)) {
             throw error;
           }
-          if (isModelMediaTooLargeError(error) && !stripMediaForSummary) {
+          if (remainingRequests && isModelMediaTooLargeError(error) && !stripMediaForSummary) {
             stripMediaForSummary = true;
             this.logger?.info(
               "Compact summary hit media-size error; retrying with stripped media",
@@ -492,6 +503,10 @@ async function compactActiveConversationImpl(
           // 必须先进入同一套 recent preserve 重选逻辑，避免 finishReason 路径丢上下文。
           if (reselectEntriesAfterPromptTooLong(contextError)) continue;
           if (truncateEntriesAfterPromptTooLong(contextError)) continue;
+          // 空 length 不证明输入超窗；恢复耗尽时报告摘要失败，避免误导用户。
+          if (isCompactEmptyLengthFinish(result)) {
+            throw createEmptyCompactSummaryError();
+          }
           throw createCompactPromptTooLongError({
             attempt: compactPromptTooLongAttempts,
             cause: contextError,
@@ -800,6 +815,7 @@ async function compactActiveConversationImpl(
     } catch (error) {
       if (
         trigger === CompactTrigger.Auto &&
+        remainingRequests > 0 &&
         attempt < maxAttempts &&
         !isTurnCancellationError(error, options.abortSignal) &&
         isAutoCompactRetryableError(error)
@@ -884,9 +900,10 @@ function selectInitialCompactEntriesForActiveConversation(input: {
 function capCompactSummaryMaxOutputTokens(runtime: AgentRuntimeInternal, model: Model): number {
   // #1585 触发预留不是摘要上限。重选后旧 usage 已过期，不能用它裁剪模型预算。
   const declared = model.optionSpecs.maxOutputTokens.max;
-  const budget = Number.isSafeInteger(declared) && declared > 0
-    ? declared
-    : getAutoCompactOutputReserveTokens(resolveAutoCompactPolicyConfig(runtime, model));
+  const budget =
+    Number.isSafeInteger(declared) && declared > 0
+      ? declared
+      : getAutoCompactOutputReserveTokens(resolveAutoCompactPolicyConfig(runtime, model));
   const cap = runtime.config.compact?.maxOutputTokens;
   return cap !== undefined && Number.isSafeInteger(cap) && cap > 0 ? Math.min(budget, cap) : budget;
 }

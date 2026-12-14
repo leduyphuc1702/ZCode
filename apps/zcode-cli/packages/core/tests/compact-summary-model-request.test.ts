@@ -37,20 +37,26 @@ describe("runCompactSummaryModelRequest", () => {
     { levels: ["medium", "xhigh"], selected: "xhigh", expected: "medium" },
     { levels: ["high"], selected: "high", expected: undefined },
     { levels: ["disabled", "medium"], selected: "disabled", expected: undefined },
-  ])("keeps compact effort local to both transports for $selected", async ({ levels, selected, expected }) => {
-    const { request } = createRequest({ maxOutputTokens: 128_000 });
-    const { modelExecutor, generateText, streamText } = createScriptedModelExecutor({
-      streamError: new Error("disconnected"),
-    });
-    const base = createTestModel(modelExecutor, request, { reasoningLevel: selected });
-    const model = { ...base, optionSpecs: { ...base.optionSpecs, reasoningLevel: { values: levels } } };
-    await runCompactSummaryModelRequestWithModel({ model, request });
-    for (const call of [streamText, generateText]) {
-      expect(call).toHaveBeenCalledTimes(1);
-      expect(call.mock.calls[0]?.[0].options?.reasoningLevel).toBe(expected);
-    }
-    expect(model.options.reasoningLevel).toBe(selected);
-  });
+  ])(
+    "keeps compact effort local to both transports for $selected",
+    async ({ levels, selected, expected }) => {
+      const { request } = createRequest({ maxOutputTokens: 128_000 });
+      const { modelExecutor, generateText, streamText } = createScriptedModelExecutor({
+        streamError: new Error("disconnected"),
+      });
+      const base = createTestModel(modelExecutor, request, { reasoningLevel: selected });
+      const model = {
+        ...base,
+        optionSpecs: { ...base.optionSpecs, reasoningLevel: { values: levels } },
+      };
+      await runCompactSummaryModelRequestWithModel({ model, request });
+      for (const call of [streamText, generateText]) {
+        expect(call).toHaveBeenCalledTimes(1);
+        expect(call.mock.calls[0]?.[0].options?.reasoningLevel).toBe(expected);
+      }
+      expect(model.options.reasoningLevel).toBe(selected);
+    },
+  );
 
   it("aggregates a successful hidden stream without calling non-stream generation", async () => {
     const { logger, warn } = createCapturingLogger();
@@ -164,6 +170,20 @@ describe("runCompactSummaryModelRequest", () => {
 
     expect(result.text).toBe("committed summary");
     expect(result.textBlocks).toEqual([{ type: "text", text: "committed summary" }]);
+    expect(generateText).not.toHaveBeenCalled();
+  });
+
+  it("never starts fallback after the shared compact budget runs out", async () => {
+    const { request } = createRequest();
+    const error = new Error("stream transport unavailable");
+    const { modelExecutor, generateText } = createScriptedModelExecutor({ streamError: error });
+    await expect(
+      runCompactSummaryModelRequestWithModel({
+        model: createTestModel(modelExecutor, request),
+        request,
+        reserveFallback: () => false,
+      }),
+    ).rejects.toBe(error);
     expect(generateText).not.toHaveBeenCalled();
   });
 
