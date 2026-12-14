@@ -105,13 +105,12 @@ export function buildManualCompactBoundary(
 
 export function estimateMessageTokens(messages: readonly CompactModelMessage[]): number {
   return messages.reduce((total, message) => {
-    let estimatedCharacterCount = modelMessageContentToTokenEstimateText(message.content).length;
+    let estimatedCharacterCount = estimateContentLength(message.content);
     // assistant toolCalls 独立保存在 content 之外，旧估算只读取 content，
     // 大型工具入参会被完整发给 provider，却在 auto compact 和 preflight 中计为 0。
     for (const toolCall of message.toolCalls ?? []) {
-      estimatedCharacterCount += (
-        toolCall.name + stringifyToolCallInputForTokenEstimate(toolCall.input)
-      ).length;
+      estimatedCharacterCount +=
+        toolCall.name.length + stringifyToolCallInputForTokenEstimate(toolCall.input).length;
     }
     return total + Math.ceil(estimatedCharacterCount / ESTIMATED_TOKEN_CHAR_DIVISOR);
   }, 0);
@@ -127,18 +126,15 @@ function stringifyToolCallInputForTokenEstimate(input: unknown): string {
   }
 }
 
-function modelMessageContentToTokenEstimateText(content: ModelMessageContent): string {
-  if (typeof content === "string") return content;
-
-  // modelMessageContentToText 是“可见正文”投影，会有意隐藏 reasoning；
-  // compact fallback 却把它当作 provider 上下文体积，导致无 usage anchor 时 reasoning 全部计 0。
-  // token 估算使用独立投影，避免改变正文、memory、错误文案等既有消费者的语义。
-  return content
-    .map((block) =>
-      block.type === "reasoning" ? block.text : modelMessageContentBlockToText(block),
-    )
-    .filter(Boolean)
-    .join("\n\n");
+function estimateContentLength(content: ModelMessageContent): number {
+  if (typeof content === "string") return content.length;
+  // 大型多块消息只需长度，拼接会重复分配整段文本。保留推理和非空块之间的两个换行。
+  let length = 0;
+  for (const block of content) {
+    const text = block.type === "reasoning" ? block.text : modelMessageContentBlockToText(block);
+    if (text) length += (length ? "\n\n".length : 0) + text.length;
+  }
+  return length;
 }
 
 function isContextPrefixMessage<T extends CompactModelMessage>(message: T): boolean {

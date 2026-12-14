@@ -18,6 +18,27 @@ const ENOUGH_MESSAGES = [
 ];
 
 describe("auto compact policy", () => {
+  it("counts only nonempty block separators and rounds each message independently", () => {
+    const text = "文𐀀".repeat(8192);
+    const tool = { name: "match", input: { text: "文" } };
+    const expected = [text, "abc", text].join("\n\n") + tool.name + JSON.stringify(tool.input);
+    expect(
+      estimateMessageTokens([
+        {
+          role: "assistant",
+          toolCalls: [tool],
+          content: [
+            { type: "text", text: "" },
+            { type: "reasoning", text },
+            { type: "text", text: "" },
+            { type: "text", text: "abc" },
+            { type: "text", text },
+          ],
+        },
+        { role: "user", content: "x" },
+      ]),
+    ).toBe(Math.ceil(expected.length / 3) + 1);
+  });
   it("counts reasoning blocks in the local fallback estimate", () => {
     expect(
       estimateMessageTokens([
