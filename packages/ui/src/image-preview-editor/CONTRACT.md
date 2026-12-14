@@ -16,6 +16,7 @@
 
 - `useImageFilePreview` 只通过当前 ServiceProvider 的 fileService 读取图片，不自行建立 Host。
   工作区、远程 session、目标路径或服务变化以及关闭预览都会使旧请求失效。
+- 复制、标注导出的临时画布由本次操作独占，编码完成或失败后释放像素缓冲，不改原图。
 - `copyPreviewImage` 和 `imagePreviewDownload` 是展示层浏览器操作，不是纯领域计算。
   原图复制与下载不包含未保存标注；读取有大小限制，复制受浏览器剪贴板和 CORS 权限约束。
 - 平台能力类型来自 `shared`；打开方式复用 `ui-file-menu` 的公开入口。

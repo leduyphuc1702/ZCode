@@ -102,21 +102,22 @@ export async function exportAnnotatedImage(
   )
     throw new Error("Image dimensions exceed the export limit");
   const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("Canvas unavailable");
-  context.drawImage(image, 0, 0);
-  const clone = overlay.cloneNode(true) as SVGSVGElement;
-  clone.querySelectorAll("[data-selection]").forEach((el) => el.remove());
-  clone.setAttribute("width", String(canvas.width));
-  clone.setAttribute("height", String(canvas.height));
-  clone.removeAttribute("class");
-  clone.removeAttribute("style");
-  const url = URL.createObjectURL(
-    new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" }),
-  );
+  let url: string | undefined;
   try {
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas unavailable");
+    context.drawImage(image, 0, 0);
+    const clone = overlay.cloneNode(true) as SVGSVGElement;
+    clone.querySelectorAll("[data-selection]").forEach((el) => el.remove());
+    clone.setAttribute("width", String(canvas.width));
+    clone.setAttribute("height", String(canvas.height));
+    clone.removeAttribute("class");
+    clone.removeAttribute("style");
+    url = URL.createObjectURL(
+      new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" }),
+    );
     const layer = new Image();
     layer.src = url;
     await layer.decode();
@@ -134,6 +135,7 @@ export async function exportAnnotatedImage(
         .slice(0, 80) || "image";
     return new File([blob], `${base}-edited.png`, { type: "image/png" });
   } finally {
-    URL.revokeObjectURL(url);
+    canvas.width = 0;
+    if (url) URL.revokeObjectURL(url);
   }
 }

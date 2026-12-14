@@ -14,6 +14,7 @@ export function copyPreviewImage(image: HTMLImageElement): Promise<void> {
   const png = (async () => {
     let source = image;
     let objectUrl: string | undefined;
+    let canvas: HTMLCanvasElement | undefined;
     try {
       const url = new URL(image.currentSrc || image.src, window.location.href);
       if (
@@ -30,19 +31,21 @@ export function copyPreviewImage(image: HTMLImageElement): Promise<void> {
       }
       if (source.naturalWidth * source.naturalHeight > 32_000_000)
         throw new Error("Image exceeds clipboard canvas limit");
-      const canvas = document.createElement("canvas");
+      canvas = document.createElement("canvas");
       canvas.width = source.naturalWidth;
       canvas.height = source.naturalHeight;
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Image canvas is unavailable");
       context.drawImage(source, 0, 0);
+      const target = canvas;
       return await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob(
+        target.toBlob(
           (blob) => (blob ? resolve(blob) : reject(new Error("PNG encoding failed"))),
           "image/png",
         ),
       );
     } finally {
+      if (canvas) canvas.width = 0;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     }
   })();
