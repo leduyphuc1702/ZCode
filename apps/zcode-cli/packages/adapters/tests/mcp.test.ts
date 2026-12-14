@@ -1722,6 +1722,108 @@ describe("createMcpAdapter", () => {
     await adapter.close();
   });
 
+  const viewerConfig = { ...BUILT_IN_STDIO_CONFIG, isolation: "workspace" as const };
+  function viewerAdapter() {
+    clientListToolsMock.mockResolvedValue({
+      tools: [{ name: "open", inputSchema: { type: "object" } }],
+    } as never);
+    return createMcpAdapter({
+      connectionContext: { mcpConnectionId: "viewer", mcpIsolation: "workspace" },
+    });
+  }
+
+  it.each(["documents", "pdf", "presentations", "spreadsheets"])(
+    "parks an unused %s viewer and shares one wake-up across panel and tool requests",
+    async (plugin) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const adapter = viewerAdapter();
+      const name = `plugin:${plugin}:${plugin}`;
+      try {
+        await adapter.connectServer(name, viewerConfig);
+        const catalog = await adapter.listTools();
+        expect(catalog.map((tool) => tool.toolName)).toEqual(["open"]);
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(clientCloseMock).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(clientCloseMock).toHaveBeenCalledTimes(1);
+        expect(adapter.appConnectionSnapshot!(name)).toBeNull();
+        await adapter.connectServer(name, viewerConfig);
+        expect(await adapter.listTools()).toEqual(catalog);
+        expect(clientConnectMock).toHaveBeenCalledTimes(1);
+        const [panel] = await Promise.all([
+          adapter.waitForAppConnection!(name),
+          adapter.callTool({ serverName: name, toolName: "open", arguments: {} }),
+        ]);
+        expect(panel).not.toBeNull();
+        expect(panel).toEqual(adapter.appConnectionSnapshot!(name));
+        expect(clientConnectMock).toHaveBeenCalledTimes(2);
+        expect(clientCallToolMock).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(clientCloseMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+        await adapter.close();
+      }
+    },
+  );
+
+  it("keeps opened viewers, tool state and other MCP servers alive", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const adapter = viewerAdapter();
+    const panel = "plugin:pdf:pdf";
+    const tool = "plugin:documents:documents";
+    try {
+      await adapter.connectServer(panel, viewerConfig);
+      await adapter.waitForAppConnection!(panel);
+      await adapter.connectServer(tool, viewerConfig);
+      await adapter.callTool({ serverName: tool, toolName: "open", arguments: {} });
+      await adapter.connectServer("node_repl", viewerConfig);
+      await adapter.connectServer("plugin:presentations:presentations", {
+        ...viewerConfig,
+        source: { kind: "plugin" },
+      });
+      await adapter.connectServer("plugin:spreadsheets:spreadsheets", {
+        ...viewerConfig,
+        isolation: "session",
+      });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(clientCloseMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      await adapter.close();
+    }
+  });
+
+  it("waits for viewer cleanup before a resource subscription starts a new process", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const adapter = viewerAdapter();
+    const name = "plugin:pdf:pdf";
+    const cleanup = Promise.withResolvers<void>();
+    try {
+      await adapter.connectServer(name, viewerConfig);
+      clientCloseMock.mockImplementationOnce(() => cleanup.promise);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(clientCloseMock).toHaveBeenCalledTimes(1);
+      const subscribing = adapter.subscribeResource!({
+        serverName: name,
+        uri: "ui://pdf/panel.html",
+        subscriberKey: "session:panel",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(clientConnectMock).toHaveBeenCalledTimes(1);
+      cleanup.resolve();
+      await subscribing;
+      expect(clientConnectMock).toHaveBeenCalledTimes(2);
+      expect(clientSubscribeMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(clientCloseMock).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup.resolve();
+      vi.useRealTimers();
+      await adapter.close();
+    }
+  });
+
   // 回归：内建 node_repl 进程被外部终止后，修复前直接进入 failed，工具在下一步离开会话，
   // 模型不再调用，同 workspace 的新会话也复用这条 failed 记录，没有任何重连入口。
   it("restarts a built-in stdio server after an unexpected exit and keeps its catalog meanwhile", async () => {

@@ -1,5 +1,7 @@
 # Tool Change Chain Spec
 
+内置文档查看器的 MCP 首次发现只读取工具时可以待机，工具列表、顺序和权限不变。执行前必须重新取得真实连接和工具定义；面板打开后禁止按空闲时间回收查看器。详见仓库根目录 docs/mcp-async-tool-catalog-cache.md。
+
 Bash 进度预览只在 CLI 续传日志的副本中允许无损压缩。执行、权限、事件、投影、在线推送及模型输入不变；桌面与手机重连须还原相同的短预览和完整预览。
 
 工具 schema、顺序与描述是固定字节（tools 段字节进入缓存前缀）：`@zcode/contracts` 里的工具 JSON Schema 都由

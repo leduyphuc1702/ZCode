@@ -123,6 +123,13 @@ const MCP_RECOVERY_INITIAL_DELAY_MS = 1_000;
 /** 内建 stdio server 在滚动窗口内最多自动重启的次数，防止"启动后很快又退出"形成循环。 */
 const MCP_BUILTIN_RESTART_LIMIT = 5;
 const MCP_BUILTIN_RESTART_WINDOW_MS = 10 * 60_000;
+const VIEWER_DISCOVERY_GRACE_MS = 60_000;
+const VIEWER_SERVERS = new Set([
+  "plugin:documents:documents",
+  "plugin:pdf:pdf",
+  "plugin:presentations:presentations",
+  "plugin:spreadsheets:spreadsheets",
+]);
 const DEFAULT_MCP_TIMEOUT_MS = 30_000;
 /** 工具调用重试前等待重连的上限；实际等待还受调用剩余预算限制。 */
 const MCP_RECONNECT_WAIT_MS = 30_000;
@@ -203,6 +210,8 @@ export const MCP_NOTIFICATION_RESOURCES_LIST_CHANGED = "notifications/resources/
 export const MCP_NOTIFICATION_MESSAGE = "notifications/message";
 
 interface McpServerRecord {
+  viewerDiscovery?: { timer?: ReturnType<typeof setTimeout> };
+  parked?: Promise<void>;
   client?: McpClient;
   abortController?: AbortController;
   connecting?: Promise<McpServerStatus>;
@@ -529,6 +538,17 @@ class NodeMcpAdapter implements McpPort {
       tools: keepTools ? (previous?.tools ?? []) : [],
       toolsVersion: keepTools ? previous?.toolsVersion : undefined,
     };
+    if (
+      !previous &&
+      this.connectionContext?.mcpIsolation === "workspace" &&
+      config.type === "stdio" &&
+      config.source?.kind === "builtin" &&
+      config.isolation === "workspace" &&
+      !config.auth &&
+      VIEWER_SERVERS.has(name)
+    ) {
+      record.viewerDiscovery = {};
+    }
     // 修复原因：过去先 await 关闭旧连接再登记新记录，这段间隙里 waitForServer 只能看到旧的
     // connected/failed 记录，会立即报告"已结束"。现在同步登记新的 connecting 记录，再关闭旧记录对象。
     this.records.set(name, record);
@@ -642,6 +662,7 @@ class NodeMcpAdapter implements McpPort {
   // ping 是 MCP 基础协议方法，用它把 transport 存活性显式化。
   async pingServer(name: string, options: { timeoutMs?: number } = {}): Promise<boolean> {
     const record = this.records.get(name);
+    this.pinViewer(record);
     if (!record?.client || record.status.status !== "connected") {
       return false;
     }
@@ -1650,10 +1671,39 @@ class NodeMcpAdapter implements McpPort {
   }
 
   /** 执行准入与 MCP App 打开时调用：复用已有任务；显式断开或 stdio 意外断连的记录重新连接。 */
+  // 查看器第一次被使用后，子进程可能持有文档、定位和订阅状态。此后只由原租约生命周期释放。
+  private pinViewer(record?: McpServerRecord): void {
+    if (!record?.viewerDiscovery) return;
+    clearTimeout(record.viewerDiscovery.timer);
+    record.viewerDiscovery = undefined;
+  }
+
+  private parkUnusedViewer(name: string, record: McpServerRecord): void {
+    if (
+      this.closed ||
+      this.records.get(name) !== record ||
+      !record.viewerDiscovery ||
+      !record.client ||
+      record.connecting ||
+      record.toolsStale ||
+      record.toolsRefresh ||
+      record.resourceSubscriptions?.size ||
+      this.appConnectionListeners.get(name)?.size
+    )
+      return;
+    // 保留逻辑目录，不把主动待机当成崩溃自动重启。唤醒必须等待旧进程回收完成。
+    const { config, status, tools, toolsVersion } = record;
+    const parked: McpServerRecord = { config, status, tools, toolsVersion };
+    this.records.set(name, parked);
+    parked.parked = this.closeRecord(name, record);
+  }
+
   private connectionTask(name: string): Promise<McpServerStatus> | undefined {
     const record = this.records.get(name);
+    this.pinViewer(record);
     if (!record || record.connecting) return record?.connecting;
     if (
+      record.parked ||
       record.status.status === "disconnected" ||
       record.status.failureKind === "unexpected_disconnect"
     )
@@ -2535,6 +2585,8 @@ class NodeMcpAdapter implements McpPort {
     record: McpServerRecord | undefined = this.records.get(name),
   ): Promise<void> {
     if (!record) return;
+    this.pinViewer(record);
+    if (record.parked) return record.parked;
     record.abortController?.abort(new Error(`MCP server ${name} connection closed`));
     if (!record.client && !record.transport) return;
     await this.closeClientAndTransport(name, record.client, record.transport);
@@ -2625,15 +2677,18 @@ class NodeMcpAdapter implements McpPort {
   ): Promise<{ identity: string; generation: number } | null> {
     const record = this.records.get(name);
     if (!record) return null;
+    this.pinViewer(record);
+    const connecting = record.parked ? this.connectionTask(name) : record.connecting;
     const generation = this.connectionGenerations.get(name) ?? 0;
     // 会话恢复先于 MCP 握手完成；复用已有连接任务，避免首次打开把 connecting 误判为失败。
-    await record.connecting;
+    await connecting;
     return this.isCurrentConnection(name, generation) ? this.appConnectionSnapshot(name) : null;
   }
 
   appConnectionSnapshot(name: string): { identity: string; generation: number } | null {
     const record = this.records.get(name);
     if (!record?.client || record.status.status !== "connected") return null;
+    this.pinViewer(record);
     // 只向宿主输出摘要；配置中的凭据不进入协议或日志。配置身份与连接复用使用同一个 key。
     return {
       identity: createHash("sha256")
@@ -2682,6 +2737,13 @@ class NodeMcpAdapter implements McpPort {
     record.tools = tools;
     record.toolsVersion = ++this.toolsVersionCounter;
     record.connecting = undefined;
+    if (record.viewerDiscovery && !record.viewerDiscovery.timer) {
+      record.viewerDiscovery.timer = setTimeout(
+        () => this.parkUnusedViewer(name, record),
+        VIEWER_DISCOVERY_GRACE_MS,
+      );
+      record.viewerDiscovery.timer.unref?.();
+    }
     this.notifySnapshot();
     return true;
   }
