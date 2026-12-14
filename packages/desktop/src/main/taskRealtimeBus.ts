@@ -579,15 +579,29 @@ export class TaskRealtimeBus {
       pendingOps = [];
     };
 
+    // 逐项计量，避免每次重复复制并序列化整个前缀。
+    let contentSize = 0;
+    let terminal = false;
     for (const op of event.ops) {
-      const candidate = [...pendingOps, op];
-      const candidateChunk = createChunk(candidate, batch.nextBatchSeq);
-      if (
-        pendingOps.length > 0 &&
-        JSON.stringify(candidateChunk).length > STREAM_MIRROR_MAX_BATCH_BYTES
-      ) {
-        flushPending();
+      const size = JSON.stringify(op).length;
+      const endsRun = op.kind === "stream_event" && this.isTerminalEventType(op.event.type);
+      if (pendingOps.length) {
+        const envelope = {
+          ...createChunk([], batch.nextBatchSeq),
+          fromSeq: pendingOps[0]!.seq,
+          toSeq: op.seq,
+          terminal: terminal || endsRun,
+        };
+        // 空数组已含方括号，新增项前只有一个逗号。
+        const total = JSON.stringify(envelope).length + contentSize + 1 + size;
+        if (total > STREAM_MIRROR_MAX_BATCH_BYTES) {
+          flushPending();
+          contentSize = 0;
+          terminal = false;
+        }
       }
+      contentSize += size + (pendingOps.length ? 1 : 0);
+      terminal ||= endsRun;
       pendingOps.push(op);
     }
     flushPending();
