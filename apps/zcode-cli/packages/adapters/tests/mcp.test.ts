@@ -1742,7 +1742,7 @@ describe("createMcpAdapter", () => {
         await adapter.connectServer(name, viewerConfig);
         const catalog = await adapter.listTools();
         expect(catalog.map((tool) => tool.toolName)).toEqual(["open"]);
-        await vi.advanceTimersByTimeAsync(59_999);
+        await vi.advanceTimersByTimeAsync(14_999);
         expect(clientCloseMock).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
         expect(clientCloseMock).toHaveBeenCalledTimes(1);
@@ -1766,6 +1766,27 @@ describe("createMcpAdapter", () => {
       }
     },
   );
+
+  it("parks a discovery-only viewer after a tool refresh overlaps the idle deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const adapter = viewerAdapter();
+    const pending = Promise.withResolvers<{ tools: [] }>();
+    try {
+      await adapter.connectServer("plugin:pdf:pdf", viewerConfig);
+      await vi.advanceTimersByTimeAsync(14_900);
+      clientListToolsMock.mockReturnValueOnce(pending.promise as never);
+      capturedClients.at(-1)!.notificationHandlers.get("notifications/tools/list_changed")!({});
+      await vi.advanceTimersByTimeAsync(200);
+      expect(clientCloseMock).not.toHaveBeenCalled();
+      pending.resolve({ tools: [] });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(clientCloseMock).toHaveBeenCalledTimes(1);
+    } finally {
+      pending.resolve({ tools: [] });
+      await adapter.close();
+      vi.useRealTimers();
+    }
+  });
 
   it("keeps opened viewers, tool state and other MCP servers alive", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

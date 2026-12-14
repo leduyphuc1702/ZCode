@@ -123,7 +123,7 @@ const MCP_RECOVERY_INITIAL_DELAY_MS = 1_000;
 /** 内建 stdio server 在滚动窗口内最多自动重启的次数，防止"启动后很快又退出"形成循环。 */
 const MCP_BUILTIN_RESTART_LIMIT = 5;
 const MCP_BUILTIN_RESTART_WINDOW_MS = 10 * 60_000;
-const VIEWER_DISCOVERY_GRACE_MS = 60_000;
+const VIEWER_DISCOVERY_GRACE_MS = 15_000;
 const VIEWER_SERVERS = new Set([
   "plugin:documents:documents",
   "plugin:pdf:pdf",
@@ -858,6 +858,8 @@ class NodeMcpAdapter implements McpPort {
       }
     } finally {
       record.toolsRefresh = undefined;
+      // 刷新期间到期时不能停进程；目录恢复有效后补回已消耗的待机计时。
+      if (!record.toolsStale && record.client) this.scheduleViewerStandby(name, record);
     }
   }
 
@@ -1676,6 +1678,16 @@ class NodeMcpAdapter implements McpPort {
     if (!record?.viewerDiscovery) return;
     clearTimeout(record.viewerDiscovery.timer);
     record.viewerDiscovery = undefined;
+  }
+
+  private scheduleViewerStandby(name: string, record: McpServerRecord): void {
+    const discovery = record.viewerDiscovery;
+    if (!discovery || discovery.timer || this.closed || this.records.get(name) !== record) return;
+    discovery.timer = setTimeout(() => {
+      discovery.timer = undefined;
+      this.parkUnusedViewer(name, record);
+    }, VIEWER_DISCOVERY_GRACE_MS);
+    discovery.timer.unref?.();
   }
 
   private parkUnusedViewer(name: string, record: McpServerRecord): void {
@@ -2737,13 +2749,7 @@ class NodeMcpAdapter implements McpPort {
     record.tools = tools;
     record.toolsVersion = ++this.toolsVersionCounter;
     record.connecting = undefined;
-    if (record.viewerDiscovery && !record.viewerDiscovery.timer) {
-      record.viewerDiscovery.timer = setTimeout(
-        () => this.parkUnusedViewer(name, record),
-        VIEWER_DISCOVERY_GRACE_MS,
-      );
-      record.viewerDiscovery.timer.unref?.();
-    }
+    this.scheduleViewerStandby(name, record);
     this.notifySnapshot();
     return true;
   }
