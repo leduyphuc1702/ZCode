@@ -96,6 +96,22 @@ test("native replay handles the same bytes as Wasm and rejects malformed input",
     assert.equal(used, mode === "native" ? 1 : 0);
     const log = [{ seq: 1, deltas: entry }];
     assert.equal(JSON.stringify(readReplayDeltas(log, 0)), JSON.stringify(deltas));
+    for (const path of ["text", "inputText", "output.text", "summaryText"]) {
+      const append = fullText.slice(1);
+      const chunk = { op: "row.delta", rowId: 42, path, append };
+      const changes = [Object.freeze(chunk), { op: "row.removed", fromRowId: 44 }];
+      const retained = retainReplayDeltas(changes);
+      assert.ok(retained.packed?.length > 0);
+      const replay = [{ seq: 2, deltas: retained }];
+      assert.equal(JSON.stringify(readReplayDeltas(replay, 1)), JSON.stringify(changes));
+      assert.equal(JSON.stringify(readReplayDeltas(replay, 2)), "[]");
+      retained.packed.fill(0);
+      assert.equal(readReplayDeltas(replay, 1), null);
+    }
+    for (const size of [0, 17, 1023, 4097]) {
+      const raw = [{ op: "row.delta", rowId: 1, path: "text", append: "x".repeat(size) }];
+      assert.equal(retainReplayDeltas(raw), raw);
+    }
     entry.packed.fill(0);
     assert.equal(readReplayDeltas(log, 0), null);
   }

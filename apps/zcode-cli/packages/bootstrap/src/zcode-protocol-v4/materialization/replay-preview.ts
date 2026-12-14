@@ -46,7 +46,7 @@ function createCodec(wasm: string): Codec {
 }
 
 type PackedPreview = {
-  row: ToolCallRow;
+  first: Extract<ConversationDelta, { op: "row.delta" }> | { op: "row.upserted"; row: ToolCallRow };
   rest: ConversationDelta[];
   packed: Uint8Array;
   checksum: number;
@@ -58,14 +58,31 @@ export type ReplayDeltas = ConversationDelta[] | PackedPreview;
 // 小块、非尾缀短预览和未带 Rust 的构建保持原引用。仅日志副本允许替换正文。
 export function retainReplayDeltas(deltas: ConversationDelta[]): ReplayDeltas {
   const first = deltas[0];
-  if (first?.op !== "row.upserted" || first.row.kind !== "toolCall") return deltas;
-  const row = first.row;
-  if (row.toolName !== "Bash") return deltas;
-  const preview = row.outputPreview;
-  if (!preview || typeof __ZCODE_REPLAY_CODEC__ !== "string" || codec === null) return deltas;
-  const { fullText, text } = preview;
-  if (fullText.length < MIN_CHARS || fullText.length > MAX_CHARS || !fullText.endsWith(text)) {
-    return deltas;
+  if (typeof __ZCODE_REPLAY_CODEC__ !== "string" || codec === null) return deltas;
+  let fullText: string;
+  let shortLength = 0;
+  let header: PackedPreview["first"];
+  if (first?.op === "row.delta") {
+    fullText = first.append;
+    if (fullText.length < MIN_CHARS || fullText.length > MAX_CHARS) return deltas;
+    header = { ...first, append: "" };
+  } else {
+    if (first?.op !== "row.upserted" || first.row.kind !== "toolCall") return deltas;
+    const row = first.row;
+    const preview = row.outputPreview;
+    if (row.toolName !== "Bash" || !preview) return deltas;
+    fullText = preview.fullText;
+    if (
+      fullText.length < MIN_CHARS ||
+      fullText.length > MAX_CHARS ||
+      !fullText.endsWith(preview.text)
+    )
+      return deltas;
+    shortLength = preview.text.length;
+    header = {
+      op: first.op,
+      row: { ...row, outputPreview: { ...preview, fullText: "", text: "" } },
+    };
   }
   try {
     if (!codec) {
@@ -81,12 +98,12 @@ export function retainReplayDeltas(deltas: ConversationDelta[]): ReplayDeltas {
     // V8 的 Latin-1 串每字符只占一字节，保守计费并给元数据留余量。
     if (!size || size > fullText.length * MAX_PACKED_RATIO) return deltas;
     return {
-      row: { ...row, outputPreview: { ...preview, fullText: "", text: "" } },
+      first: header,
       rest: deltas.slice(1),
       packed: new Uint8Array(codec.memory.buffer, offset, size).slice(),
       checksum,
       length,
-      shortLength: text.length,
+      shortLength,
     };
   } catch {
     // 宿主禁用 Wasm 或无法分配内存时，不让可选优化打断在线推送。
@@ -96,7 +113,7 @@ export function retainReplayDeltas(deltas: ConversationDelta[]): ReplayDeltas {
 }
 
 function restore(entry: PackedPreview): ConversationDelta | null {
-  if (!codec || !entry.row.outputPreview) return null;
+  if (!codec) return null;
   try {
     const offset = codec.buffer();
     new Uint8Array(codec.memory.buffer, offset, entry.packed.length).set(entry.packed);
@@ -104,9 +121,12 @@ function restore(entry: PackedPreview): ConversationDelta | null {
     const raw = Buffer.from(codec.memory.buffer, offset, entry.length);
     if (crc32(raw) !== entry.checksum) return null;
     const fullText = raw.toString("utf16le");
+    if (entry.first.op === "row.delta") return { ...entry.first, append: fullText };
+    const { row } = entry.first;
+    if (!row.outputPreview) return null;
     const text = fullText.slice(fullText.length - entry.shortLength);
-    const outputPreview = { ...entry.row.outputPreview, fullText, text };
-    return { op: "row.upserted", row: { ...entry.row, outputPreview } };
+    const outputPreview = { ...row.outputPreview, fullText, text };
+    return { op: "row.upserted", row: { ...row, outputPreview } };
   } catch {
     return null;
   }
