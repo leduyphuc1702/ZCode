@@ -2,21 +2,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import {
-  readReplayDeltas,
-  retainReplayDeltas,
-} from "../../packages/bootstrap/src/zcode-protocol-v4/materialization/replay-preview.ts";
+import { readReplayDeltas, retainReplayDeltas } from "./replay-preview.ts";
 
 const mode = process.argv[2];
 assert.ok(["plain", "wasm", "native"].includes(mode));
-const wasm = readFileSync(
-  new URL("target/wasm32-unknown-unknown/release/replay_codec.wasm", import.meta.url),
-);
+const target = new URL("../../../../../tools/replay-codec/target/", import.meta.url);
+const wasm = readFileSync(new URL("wasm32-unknown-unknown/release/replay_codec.wasm", target));
 if (mode !== "plain") globalThis.__ZCODE_REPLAY_CODEC__ = wasm.toString("base64");
 let calls = 0;
 if (mode === "native") {
   globalThis.__ZCODE_NATIVE_REPLAY__ = () => {
-    const addon = createRequire(import.meta.url)("./target/release/replay_codec.node");
+    const addon = createRequire(target)("./release/replay_codec.node");
     return {
       compressPreview(data, length) {
         calls++;

@@ -142,7 +142,7 @@ jobs:
           cp target/release/libreplay_codec.dylib target/release/replay_codec.node
           node --test --test-name-pattern='native replay' ../../packages/cli/tests/build.test.mjs
           for mode in plain wasm native native plain wasm wasm native plain native wasm plain plain native wasm; do
-            node --expose-gc measure.mjs "$mode"
+            node --expose-gc ../../packages/bootstrap/src/zcode-protocol-v4/materialization/replay-preview.bench.mjs "$mode"
           done
       - name: Build the Apple Silicon desktop app
         run: |
