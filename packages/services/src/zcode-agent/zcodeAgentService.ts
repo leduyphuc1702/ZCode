@@ -467,8 +467,8 @@ import {
 const logger = createServiceLogger("zcode-agent-service");
 const cuaOperationLogger = createServiceLogger("cua-operation-turn");
 const PLUGIN_MANAGEMENT_WORKSPACE_DIR_NAME = "plugin-workspace";
-// 状态探测完成后释放闲置的 MCP 子进程；只作用于控制面，不回收会话进程。
-const MCP_STATUS_LANE_IDLE_TIMEOUT_MS = 5 * 60_000;
+// 插件管理和 MCP 探测各自回收空闲进程，不回收会话进程。
+const CONTROL_PLANE_IDLE_TIMEOUT_MS = 5 * 60_000;
 // 官方 Claude marketplace 首次接入需要 clone/copy GitHub 仓库，30s 默认协议超时会杀掉健康 agent。
 // 插件市场管理属于低频网络 I/O 操作，单独放宽超时，不影响普通会话消息的实时失败边界。
 const PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS = 5 * 60_000;
@@ -1442,6 +1442,7 @@ export function createZCodeAgentService(
   const automationService = new AutomationService(automationRepo, options?.prepareProjectExecution);
   const automationTaskIndexRepo = new TaskIndexRepo();
   const pluginProcessManager = new ZCodeAgentProcessManager({
+    idleTimeoutMs: CONTROL_PLANE_IDLE_TIMEOUT_MS,
     commandResolver: options?.commandResolver,
     presentationSurface: options?.presentationSurface,
     requestTimeoutMs: options?.requestTimeoutMs,
@@ -1458,7 +1459,7 @@ export function createZCodeAgentService(
     resolveSpawnEnv: options?.resolveSpawnEnv,
     waitForSpawnAdmission: options?.waitForSpawnAdmission,
     lane: "mcp-status",
-    idleTimeoutMs: options?.mcpStatusIdleTimeoutMs ?? MCP_STATUS_LANE_IDLE_TIMEOUT_MS,
+    idleTimeoutMs: options?.mcpStatusIdleTimeoutMs ?? CONTROL_PLANE_IDLE_TIMEOUT_MS,
   });
   const sessionEmitters = new Map<string, Emitter<ZCodeAgentServiceEvent>>();
   /**
