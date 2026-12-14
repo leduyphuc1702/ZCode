@@ -1431,6 +1431,38 @@ export class ConversationProjectionStore {
     const initialLogEpoch = snapshot.logEpoch;
     const preserveIncompleteLeadingTurn = shouldAutoLoadIncompleteLeadingTurn(snapshot, false);
     const pages: ConversationRow[][] = [];
+    // 同一段命令或结果可能跨页出现。只共享不可变字符串，不把跨行的状态合并。
+    const texts = new Map<string, string>();
+    let foundRepeat = false;
+    const shareText = (text: string): string => {
+      if (text.length < 512 || text.length > 65_536) return text;
+      const previous = texts.get(text);
+      if (previous !== undefined) {
+        foundRepeat = true;
+        return previous;
+      }
+      if (texts.size < 256) texts.set(text, text);
+      return text;
+    };
+    const shareHistoryText = (row: ConversationRow): ConversationRow => {
+      // 采样全是不同正文时，避免在后续页上继续计算长字符串哈希。
+      if (texts.size === 256 && !foundRepeat) return row;
+      if (row.kind === "toolCall") {
+        if (row.inputText.length < 512 && (row.output?.text.length ?? 0) < 512) return row;
+        return {
+          ...row,
+          inputText: shareText(row.inputText),
+          ...(row.output ? { output: { ...row.output, text: shareText(row.output.text) } } : {}),
+        };
+      }
+      if (
+        (row.kind === "assistantText" || row.kind === "reasoning" || row.kind === "userInput") &&
+        row.text.length >= 512
+      ) {
+        return { ...row, text: shareText(row.text) };
+      }
+      return row;
+    };
     let beforeRowId = initialBeforeRowId;
     let committed = false;
     this.setState({ loadingOlder: true });
@@ -1475,7 +1507,7 @@ export class ConversationProjectionStore {
           });
           return { status: "retryable-failure", logEpoch: initialLogEpoch };
         }
-        pages.push(older);
+        pages.push(older.map(shareHistoryText));
         beforeRowId = nextBeforeRowId;
         if (!result.hasMore) break;
       }
@@ -1488,7 +1520,7 @@ export class ConversationProjectionStore {
       ) {
         return stale(initialLogEpoch);
       }
-      const olderRows = [...pages].reverse().flat();
+      const olderRows = pages.reverse().flat();
       const realUserQueryCount = [...olderRows, ...current.rows.window].reduce(
         (count, row) => (row.kind === "userInput" && row.origin === "realUser" ? count + 1 : count),
         0,
