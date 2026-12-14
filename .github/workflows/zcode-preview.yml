@@ -1,0 +1,134 @@
+name: ZCode Preview
+
+on:
+  push:
+    branches: [perf/low-memory]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zcode-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HUSKY: '0'
+  ZCODE_ENV: production
+  ZCODE_PREVIEW_IDENTITY: '1'
+  PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false'
+  TURBO_TELEMETRY_DISABLED: '1'
+  WASM_DIR: apps/zcode-cli/tools/replay-codec/target/wasm32-unknown-unknown/release
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.14.0
+          package-manager-cache: false
+      - name: Test Rust and compile the replay module
+        working-directory: apps/zcode-cli/tools/replay-codec
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo test --locked
+          cargo build --locked --release --target wasm32-unknown-unknown
+          test -s target/wasm32-unknown-unknown/release/replay_codec.wasm
+      - name: Install pinned workspace dependencies
+        run: |
+          npm install --global pnpm@10.33.2
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build CLI dependencies and type-check
+        run: |
+          pnpm exec tsc -b packages/shared
+          pnpm --workspace-concurrency=2 --filter '@zcode/cli...' -r build
+          pnpm typecheck
+      - name: Test process lifecycle, history and reconnects
+        run: |
+          pnpm --filter @zcode/adapters exec vitest run --maxWorkers=1 --no-file-parallelism \
+            tests/mcp.test.ts tests/mcp-connection-pool.test.ts tests/session-store-fork-source.test.ts
+          pnpm --filter @zcode/adapters exec vitest run --maxWorkers=1 \
+            tests/session-store.test.ts -t 'assistant block order'
+          pnpm --filter @zcode/bootstrap exec vitest run --maxWorkers=1 --no-file-parallelism \
+            tests/conversation-topic-publisher tests/product-projection-bash-progress.test.ts
+          node --test apps/zcode-cli/packages/cli/tests/build.test.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: replay-wasm
+          path: ${{ env.WASM_DIR }}/replay_codec.wasm
+          if-no-files-found: error
+          retention-days: 2
+
+  mac:
+    needs: verify
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      NODE_OPTIONS: --max-old-space-size=4608
+      GOMAXPROCS: '2'
+      RAYON_NUM_THREADS: '2'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      ZCODE_ELECTRON_RUNTIME_MIRROR: https://github.com/electron/electron/releases/download/
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.14.0
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: replay-wasm
+          path: ${{ env.WASM_DIR }}
+      - name: Install pinned workspace dependencies
+        run: |
+          test "$(uname -m)" = arm64
+          test -s "$WASM_DIR/replay_codec.wasm"
+          npm install --global pnpm@10.33.2
+          pnpm install --frozen-lockfile --ignore-scripts
+          node node_modules/electron/install.js
+          pnpm --filter @zcode/desktop run postinstall
+      - name: Build the Apple Silicon desktop app
+        run: |
+          pnpm exec tsc -b packages/shared
+          pnpm --workspace-concurrency=1 --filter '@zcode/cli^...' -r build
+          pnpm --filter @zcode/desktop build
+      - name: Package, verify and zip Preview
+        working-directory: packages/desktop
+        run: |
+          pnpm exec electron-builder --config electron-builder.config.js --mac --arm64 --dir --publish never \
+            --config.electronDist="$GITHUB_WORKSPACE/node_modules/electron/dist"
+          app="dist/mac-arm64/ZCode Preview.app"
+          cli="$app/Contents/Resources/glm/zcode.cjs"
+          test -x "$app/Contents/MacOS/ZCode Preview"
+          node "$cli" --version
+          node - "$cli" "$GITHUB_WORKSPACE/$WASM_DIR/replay_codec.wasm" <<'NODE'
+          const fs = require('node:fs')
+          const code = fs.readFileSync(process.argv[2], 'utf8')
+          const wasm = fs.readFileSync(process.argv[3])
+          if (!WebAssembly.validate(wasm) || !code.includes(wasm.toString('base64'))) {
+            throw new Error('Missing or invalid replay codec in packaged CLI')
+          }
+          NODE
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/ZCode-Preview-arm64.zip"
+          cd "$RUNNER_TEMP"
+          shasum -a 256 ZCode-Preview-arm64.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ZCode-Preview-arm64-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ZCode-Preview-arm64.zip
+            ${{ runner.temp }}/SHA256SUMS
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
