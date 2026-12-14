@@ -141,6 +141,9 @@ jobs:
           RUSTFLAGS="-C link-arg=-undefined -C link-arg=dynamic_lookup" cargo build --locked --release --features native
           cp target/release/libreplay_codec.dylib target/release/replay_codec.node
           node --test --test-name-pattern='native replay' ../../packages/cli/tests/build.test.mjs
+          for mode in plain wasm native native plain wasm wasm native plain native wasm plain plain native wasm; do
+            node --expose-gc measure.mjs "$mode"
+          done
       - name: Build the Apple Silicon desktop app
         run: |
           pnpm exec tsc -b packages/shared
@@ -166,12 +169,18 @@ jobs:
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
           ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/ZCode Preview" -e '
-            const addon = require(process.argv[1]);
+            const cli = process.argv[1];
+            const loader = require("node:fs").readFileSync(cli, "utf8")
+              .split("\n", 100).find(line => line.startsWith("var __ZCODE_NATIVE_REPLAY__ ="));
+            if (!loader) throw new Error("Missing native replay loader");
+            const addon = require("node:vm").runInNewContext(loader + "\n__ZCODE_NATIVE_REPLAY__()", {
+              process, require, __dirname: require("node:path").dirname(cli)
+            });
             const data = Buffer.alloc(8192, 42);
             const size = addon.compressPreview(data, data.length);
             if (!size || addon.expandPreview(data, size, data.length) !== data.length ||
                 !data.equals(Buffer.alloc(8192, 42))) process.exit(1);
-          ' "$PWD/$app/Contents/Resources/glm/replay_codec.node"
+          ' "$PWD/$cli"
           ditto -c -k --keepParent "$app" "$RUNNER_TEMP/ZCode-Preview-arm64.zip"
           cd "$RUNNER_TEMP"
           shasum -a 256 ZCode-Preview-arm64.zip > SHA256SUMS

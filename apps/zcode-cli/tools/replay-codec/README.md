@@ -15,6 +15,13 @@ cargo test --locked -j 1
 cargo build --locked --release --target wasm32-unknown-unknown -j 1
 ```
 
+For the macOS Preview, the GitHub workflow builds the native module as
+`target/release/replay_codec.node` alongside the Wasm build. To compare the
+same 900 synthetic Bash previews, run `node --expose-gc measure.mjs MODE`
+once per fresh Node 24 process, alternating `plain`, `wasm` and `native`.
+Each run verifies the restored rows. Heap plus external bytes and RSS
+are separate metrics. Neither measures the footprint of the entire app.
+
 The CLI build embeds the local WebAssembly module and its LZ4 notice.
 Rebuild the module after changing Rust sources. Run `cargo clean` in this
 directory and rebuild the CLI to return to uncompressed replay.

@@ -196,8 +196,8 @@ export const buildCli = async ({
       // 只允许从打包应用的 Resources/glm 加载，不能从当前工作区搜索原生模块。
       js: codec
         ? `#!/usr/bin/env node\n/*! lz4_flex\n${codec.license}*/\n` +
-          "var __ZCODE_NATIVE_REPLAY__ = process.versions.electron && process.resourcesPath && " +
-          '(() => require(require("node:path").join(process.resourcesPath, "glm", "replay_codec.node")));'
+          'var __ZCODE_NATIVE_REPLAY__ = process.platform === "darwin" && __dirname.endsWith("/Contents/Resources/glm") && ' +
+          '(() => require(require("node:path").join(__dirname, "replay_codec.node")));'
         : "#!/usr/bin/env node",
     },
     bundle: true,
