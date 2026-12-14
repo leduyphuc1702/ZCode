@@ -1,5 +1,9 @@
 # Task Realtime Sync
 
+Host 暂存帧只计算 JSON 的 UTF-8 字节数，不创建第二份字节数组。Main 的 mirror 保持原有
+JSON 字符数和批数上限。超过任一上限后不再保留无法从序号 1 回放的正文，只保留已交付水位。
+实时交付不变，迟到的订阅者沿用 gap → snapshot 恢复。
+
 > 状态：V4 wire v3 当前有效说明。
 >
 > 桌面和手机 attach 到同一个 host/service/CLI runtime，但连接、订阅和 delivery profile 相互隔离。

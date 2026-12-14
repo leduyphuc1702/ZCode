@@ -216,7 +216,7 @@ function namespaceRelayConnectionId(
 }
 
 function frameBytes(frame: RoutedTopicFrame): number {
-  return new TextEncoder().encode(JSON.stringify(frame)).byteLength;
+  return Buffer.byteLength(JSON.stringify(frame), "utf8");
 }
 
 function deliveryProfileFor(clientMode: ZCodeAgentV4ClientMode): HelloMessage["deliveryProfile"] {

@@ -359,7 +359,7 @@ export function createZCodeTaskIndexSyncer(
   };
   const frameBytes = (
     frame: SessionsIndexTopicWireCandidate | WorkspaceConfigTopicWireCandidate,
-  ): number => new TextEncoder().encode(JSON.stringify(frame)).byteLength;
+  ): number => Buffer.byteLength(JSON.stringify(frame), "utf8");
   const stagePendingFrame = <
     TFrame extends SessionsIndexTopicWireCandidate | WorkspaceConfigTopicWireCandidate,
   >(
