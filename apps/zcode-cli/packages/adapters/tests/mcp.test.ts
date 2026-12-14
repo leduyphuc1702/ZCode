@@ -1722,6 +1722,50 @@ describe("createMcpAdapter", () => {
     await adapter.close();
   });
 
+  it("parks only discovery-only official Sites, keeping session identity and open panels", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const name = "plugin:zcode-site:sites";
+    const config = {
+      ...BUILT_IN_STDIO_CONFIG,
+      auth: { type: "zcode_official", provider: "jwt_token" },
+      official: {
+        pluginId: "zcode-site@zcode-plugins-official",
+        mcpKey: "sites",
+        source: "plugin",
+      },
+    } as const;
+    const adapters = ["idle", "open", "custom"].map((id) =>
+      createMcpAdapter({ connectionContext: { mcpConnectionId: id, mcpIsolation: "session" } }),
+    );
+    const [idle, open, custom] = adapters;
+    try {
+      await idle!.connectServer(name, config);
+      await open!.connectServer(name, config);
+      await custom!.connectServer(name, BUILT_IN_STDIO_CONFIG);
+      const catalog = await idle!.listTools();
+      const panel = await open!.waitForAppConnection!(name);
+      expect(panel).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(clientCloseMock).toHaveBeenCalledTimes(1);
+      expect(idle!.appConnectionSnapshot!(name)).toBeNull();
+      expect(await idle!.listTools()).toEqual(catalog);
+      expect(open!.appConnectionSnapshot!(name)).toEqual(panel);
+      expect(custom!.appConnectionSnapshot!(name)).not.toBeNull();
+      const [a, b] = await Promise.all([
+        idle!.waitForAppConnection!(name),
+        idle!.waitForAppConnection!(name),
+      ]);
+      expect(a).not.toBeNull();
+      expect(b).toEqual(a);
+      expect(clientConnectMock).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(clientCloseMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      await Promise.all(adapters.map((adapter) => adapter.close()));
+    }
+  });
+
   const viewerConfig = { ...BUILT_IN_STDIO_CONFIG, isolation: "workspace" as const };
   function viewerAdapter() {
     clientListToolsMock.mockResolvedValue({

@@ -48,6 +48,7 @@ import {
   mcpConfigKey,
   McpResourceSubscribeUnsupportedError,
   ZCODE_MCP_SERVER_REQUEST_ID_META_KEY,
+  ZCODE_OFFICIAL_PLUGIN_MARKETPLACE,
 } from "@zcode/contracts";
 import {
   OFFICIAL_MCP_AUTH_META_KEY,
@@ -540,12 +541,18 @@ class NodeMcpAdapter implements McpPort {
     };
     if (
       !previous &&
-      this.connectionContext?.mcpIsolation === "workspace" &&
       config.type === "stdio" &&
       config.source?.kind === "builtin" &&
-      config.isolation === "workspace" &&
-      !config.auth &&
-      VIEWER_SERVERS.has(name)
+      ((this.connectionContext?.mcpIsolation === "workspace" &&
+        config.isolation === "workspace" &&
+        !config.auth &&
+        VIEWER_SERVERS.has(name)) ||
+        // Sites 仍按会话鉴权，仅回收尚未使用的发现进程，不跨会话复用。
+        (this.connectionContext?.mcpIsolation === "session" &&
+          name === "plugin:zcode-site:sites" &&
+          config.official?.pluginId === `zcode-site@${ZCODE_OFFICIAL_PLUGIN_MARKETPLACE}` &&
+          config.official.mcpKey === "sites" &&
+          isOfficialAuthConfig(config)))
     ) {
       record.viewerDiscovery = {};
     }
