@@ -247,7 +247,9 @@ export function messages(
       order by sequence is null, sequence, time_created, rowid
       `,
     )
-    .all(input.sessionID) as unknown as MessageRow[];
+    .iterate(input.sessionID) as unknown as Iterable<MessageRow>;
+  // 先按原顺序消费消息，再查 part，避免两次查询之间仍持有整批 JSON 或活动游标。
+  const infos = Array.from(messageRows, decodeMessageRow);
 
   const partRows = db
     .prepare(
@@ -270,10 +272,10 @@ export function messages(
     partsByMessage.set(row.message_id, list);
   }
 
-  return messageRows.map((row) => {
-    const info = decodeMessageRow(row);
-    return { info, parts: orderAssistantBlockParts(info, partsByMessage.get(row.id) ?? []) };
-  });
+  return infos.map((info) => ({
+    info,
+    parts: orderAssistantBlockParts(info, partsByMessage.get(info.id) ?? []),
+  }));
 }
 
 export async function messageWithParts(
@@ -293,9 +295,9 @@ export async function messageWithParts(
       order by sequence is null, sequence, time_created, id
       `,
     )
-    .all(input.messageID, input.sessionID) as unknown as PartRow[];
+    .iterate(input.messageID, input.sessionID) as unknown as Iterable<PartRow>;
   const info = decodeMessageRow(messageRow);
-  return { info, parts: orderAssistantBlockParts(info, partRows.map(decodePartRow)) };
+  return { info, parts: orderAssistantBlockParts(info, Array.from(partRows, decodePartRow)) };
 }
 
 /**
@@ -324,7 +326,8 @@ export function forkSourceMetadata(db: DatabaseSync, sessionID: SessionId): Mess
     from message where session_id = ?
     order by sequence is null, sequence, time_created, rowid
   `)
-    .all(sessionID) as unknown as MessageRow[];
+    .iterate(sessionID) as unknown as Iterable<MessageRow>;
+  const infos = Array.from(messages, decodeMessageRow);
   // 旧版隐藏提醒的选型判定仍读文本，不能用截断前缀改变既有语义。
   const parts = db
     .prepare(`
@@ -346,7 +349,7 @@ export function forkSourceMetadata(db: DatabaseSync, sessionID: SessionId): Mess
     where p.session_id = ?
     order by p.message_id, p.sequence is null, p.sequence, p.time_created, p.id
   `)
-    .all(sessionID, sessionID) as unknown as PartRow[];
+    .iterate(sessionID, sessionID) as unknown as Iterable<PartRow>;
   const partsByMessage = new Map<string, MessagePart[]>();
   for (const row of parts) {
     const part = decodePartRow(row);
@@ -354,9 +357,9 @@ export function forkSourceMetadata(db: DatabaseSync, sessionID: SessionId): Mess
     list.push(part);
     partsByMessage.set(row.message_id, list);
   }
-  return messages.map((row) => ({
-    info: decodeMessageRow(row),
-    parts: partsByMessage.get(row.id) ?? [],
+  return infos.map((info) => ({
+    info,
+    parts: partsByMessage.get(info.id) ?? [],
   }));
 }
 

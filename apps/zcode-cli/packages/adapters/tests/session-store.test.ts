@@ -5,6 +5,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import {
+  forkSourceMetadata,
+  messages,
+  messageWithParts,
+} from "../src/storage/session-store/repositories/messages.js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   SESSION_ENTRY_MODEL_SELECTION,
@@ -19,6 +24,7 @@ import {
   createTurnId,
   type ForkCommitBundle,
   type SharedContextImportCommitBundle,
+  type MessageId,
   type ModelId,
   type ModelProviderId,
   type SessionId,
@@ -89,6 +95,36 @@ afterEach(() => {
 });
 
 describe("assistant block order at the read boundary", () => {
+  it("streams history JSON rows without retaining a second full result set", async () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(`
+        create table message(id, session_id, sequence, time_created, data);
+        create table part(id, message_id, session_id, sequence, time_created, time_updated, data);
+        insert into message values ('b','s',null,0,'{"role":"user"}'),('a','s',1,1,'{"role":"user"}');
+        insert into part values ('p','a','s',1,1,1,'{"type":"text","text":"文🙂"}');
+      `);
+      const streaming = {
+        prepare(sql: string) {
+          const stmt = db.prepare(sql);
+          return { iterate: stmt.iterate.bind(stmt), get: stmt.get.bind(stmt) };
+        },
+      } as DatabaseSync;
+      const sessionID = "s" as SessionId;
+      const history = messages(streaming, { sessionID });
+      expect(history.map(({ info }) => info.id)).toEqual(["a", "b"]);
+      expect(history[0]?.parts[0]).toMatchObject({ text: "文🙂" });
+      expect(await messageWithParts(streaming, { sessionID, messageID: "a" as MessageId })).toEqual(
+        history[0],
+      );
+      const fork = forkSourceMetadata(streaming, sessionID);
+      expect(fork.map(({ info }) => info.id)).toEqual(["a", "b"]);
+      expect(fork[0]?.parts[0]).not.toHaveProperty("text");
+    } finally {
+      db.close();
+    }
+  });
+
   async function seed(
     parts: Array<{ id: string; type: string; blockIndex?: number }>,
     dbPath = ":memory:",
