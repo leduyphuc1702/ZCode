@@ -93,8 +93,10 @@ jobs:
       - name: Check workspace and CLI quality gates
         if: ${{ !cancelled() }}
         run: |
+          # The nested CLI workspace does not inherit the root turbo binary on the runner.
+          npm install --global turbo@2.9.14
           result=0
-          pnpm --dir apps/zcode-cli typecheck || result=1
+          pnpm --dir apps/zcode-cli typecheck --concurrency=2 || result=1
           pnpm --dir apps/zcode-cli lint || result=1
           pnpm lint || result=1
           exit "$result"
