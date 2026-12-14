@@ -57,10 +57,11 @@ const highlighterCache = new Map<
   string,
   Promise<HighlighterGeneric<BundledLanguage, BundledTheme>>
 >();
+// 长时间浏览不同 diff 会一直保留每行的 token 数组。限制条数和单项长度，超限仍完整高亮。
+const MAX_CACHED_DIFFS = 128;
+const MAX_CACHED_CODE_LENGTH = 8_192;
 const tokensCache = new Map<string, TokenizedCode>();
 const subscribers = new Map<string, Set<(result: TokenizedCode) => void>>();
-// 内存诊断计数器：tokensCache 目前无淘汰，是审计里
-// renderer 最可疑的增长点，先把条数落到日志里。
 uiMemoryDiagnosticsRegistry.register("shiki", () => ({
   tokensCache: tokensCache.size,
   highlighters: highlighterCache.size,
@@ -142,6 +143,8 @@ export const highlightCode = (
 
   const cached = tokensCache.get(tokensCacheKey);
   if (cached) {
+    tokensCache.delete(tokensCacheKey);
+    tokensCache.set(tokensCacheKey, cached);
     // 缓存命中时也需要通知 effect，但不能同步触发 setState。
     // 历史消息恢复时大量代码块会在同一次提交后挂载；同步 callback 会把 cache-hit 变成嵌套更新，
     // 和 Streamdown 的重渲染叠在一起时容易触发 React #185。推迟到微任务后再交给幂等 setter。
@@ -177,7 +180,13 @@ export const highlightCode = (
         tokens: result.tokens,
       };
 
-      tokensCache.set(tokensCacheKey, tokenized);
+      if (code.length <= MAX_CACHED_CODE_LENGTH) {
+        tokensCache.set(tokensCacheKey, tokenized);
+        if (tokensCache.size > MAX_CACHED_DIFFS) {
+          const oldest = tokensCache.keys().next().value;
+          if (oldest !== undefined) tokensCache.delete(oldest);
+        }
+      }
 
       const subs = subscribers.get(tokensCacheKey);
       if (subs) {

@@ -12,7 +12,7 @@
 ```ts
 DEFAULT_SESSION_RESIDENT_TARGET_COUNT = 8;
 DEFAULT_SESSION_RESIDENT_HIGH_WATER_COUNT = 16;
-DEFAULT_SESSION_RESIDENT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+DEFAULT_SESSION_RESIDENT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 ```
 
 eligible session 空闲超过 TTL 后无论 resident 数量多少都去激活；当
@@ -209,7 +209,7 @@ rebalance()
 TTL；LRU touch 与 `record.updatedAt` 只决定高水位候选顺序。
 
 协议 request release 与既有 60 秒 process resource sampler 都调用 rebalance，不新增定时器。
-因此默认 TTL 在成为 eligible 后约 10～11 分钟执行。
+因此默认 TTL 在成为 eligible 后约 2～3 分钟执行。
 
 server 装配层按以下合同解析兼容配置：
 
@@ -291,7 +291,7 @@ lease 自然衔接，互不持有对方的生命周期状态。
 
 ### Bootstrap pool
 
-- 默认 idle TTL 为 10 分钟、highWater 为 16、target 为 8；
+- 默认 idle TTL 为 2 分钟、highWater 为 16、target 为 8；
 - TTL 到期后 resident 少于 target 也会回收，touch/保护状态会重置 TTL；
 - highWater 4、target 2、resident 5 时按 LRU 回收到 2；
 - protected session 超过 highWater 时允许超额；

@@ -159,19 +159,16 @@ describe("SessionResidentPool", () => {
     expect(() => makePool(fake, options)).toThrow(expectedField);
   });
 
-  it("eligible 首次出现只开始 TTL，超时后即使低于 target 也回收", async () => {
+  it("默认空闲两分钟后即使低于 target 也回收，仍有订阅的会话继续保留", async () => {
     const fake = makeFakeHost();
     const clock = createTestClock(1_000);
     fake.sessions.set("sess-idle", idleFacts());
-    const pool = makePool(fake, {
-      highWaterCount: 16,
-      idleTimeoutMs: 100,
-      now: clock.now,
-      targetCount: 8,
-    });
+    fake.sessions.set("sess-live", idleFacts({ hasSubscribers: true }));
+    const pool = makePool(fake, { now: clock.now });
+    const timeoutMs = 2 * 60 * 1_000;
 
     pool.rebalance();
-    clock.advance(99);
+    clock.advance(timeoutMs - 1);
     pool.rebalance();
     expect(fake.sessions.has("sess-idle")).toBe(true);
 
@@ -179,9 +176,10 @@ describe("SessionResidentPool", () => {
     pool.rebalance();
     await pool.waitForDeactivation("sess-idle");
 
+    expect(fake.sessions.has("sess-live")).toBe(true);
     expect(sessionIds(fake.deactivated)).toEqual(["sess-idle"]);
     expect(fake.deactivated[0]?.decision).toMatchObject({
-      idleMs: 100,
+      idleMs: timeoutMs,
       reason: "idle_timeout",
     });
   });

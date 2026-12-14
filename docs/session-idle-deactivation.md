@@ -6,6 +6,12 @@
 [Session runtime 生命周期](../apps/zcode-cli/docs/design/v2/session-runtime-lifecycle.md)。
 本文中的 protected/idle/LRU 分类只表达回收策略，不是第二套生命周期状态。
 
+## 本地低内存版本
+
+CLI 只缩短可安全恢复的空闲会话保留时间。运行、排队、等待交互、仍有订阅或正在落盘的会话继续受保护，进程与工作区归属不变。
+
+Renderer 的 Shiki diff 高亮缓存按最近访问顺序最多保留 128 项，每项最多 8192 个 UTF-16 码元。超限仍正常高亮和交付，重新打开已淘汰的 diff 时按原主题重新计算。缓存不持有会话或历史记录。验收时连续打开 600 份不同 diff，检查缓存上限和重新高亮后的深浅主题结果。
+
 ## 问题
 
 每个 workspace runtime 对应一个常驻 `zcode-cli app-server --stdio` 进程。进程内每个已加载
@@ -18,7 +24,7 @@ workspace 的全局池，也不按 RSS 设置硬上限。
 
 ## 产品合同
 
-1. 每个 CLI 对满足安全条件的空闲 session 使用 `10 分钟` idle TTL；TTL 到期后无论当前
+1. 每个 CLI 对满足安全条件的空闲 session 使用 `2 分钟` idle TTL；TTL 到期后无论当前
    resident 数量多少都回收。
 2. 每个 CLI 同时使用 `highWater = 16`、`lowWater = 8` 的数量迟滞：超过高水位时不等待
    TTL，按 LRU 回收可安全冷恢复的 session，直到低水位或没有候选。
@@ -60,7 +66,7 @@ workspace 的全局池，也不按 RSS 设置硬上限。
                     │ 记录 eligibleSinceAt      │
                     └───────┬──────────┬───────┘
                             │          │
-                 idle>=10min│          │resident>16
+                 idle>=2min │          │resident>16
                             │          │按 LRU 回收到 8
                             └────┬─────┘
                                  v
@@ -95,7 +101,7 @@ lowWater = 8
 
 11 个最近使用且已退订的 session
   -> resident 未超过 highWater
-  -> 10 分钟内继续保持热状态
+  -> 2 分钟内继续保持热状态
   -> 各自 TTL 到期后回收，即使 resident 已少于 8
 ```
 
@@ -253,8 +259,8 @@ workspace 配置同步，避免只给显式 `{sessionId}` 请求加锁后仍留�
 - 一次 rebalance 先回收 TTL 到期项，再用剩余 resident 数判断是否超过 highWater；超过时回收到
   lowWater 或没有候选。
 - 每个协议请求结束后触发一次 rebalance，使 create/resume/unsubscribe 后及时更新计时或收敛。
-- 既有 process resource sampler 每 60 秒兜底，不新增 per-session 定时器；因此 10 分钟 TTL 的
-  实际回收窗口是成为 eligible 后约 10～11 分钟。
+- 既有 process resource sampler 每 60 秒兜底，不新增 per-session 定时器；因此 2 分钟 TTL 的
+  实际回收窗口是成为 eligible 后约 2～3 分钟。
 - 默认参数是代码常量，测试可注入较小值与时钟；本期不新增环境变量或用户设置，也不读取 RSS
   做回收决策。
 - server 装配层的兼容字段 `sessionResidentTargetCount` 只覆盖 low-water；未显式提供
@@ -297,7 +303,7 @@ pane 关闭/切走
   -> ConversationProjectionStore.close()
   -> 从 SessionDataLayer 删除该 topic store
   -> CLI 观察到 subscriber=0
-  -> 进入 CLI 10 分钟 idle TTL；突发超过 highWater 时也可参与 LRU
+  -> 进入 CLI 2 分钟 idle TTL；突发超过 highWater 时也可参与 LRU
 ```
 
 如果 renderer 仍持有需要实时更新的重 projection，它就仍有 subscription，CLI 不会回收；如果 CLI
