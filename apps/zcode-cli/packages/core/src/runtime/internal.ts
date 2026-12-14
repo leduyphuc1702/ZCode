@@ -163,7 +163,7 @@ export interface AgentRuntimeInternal
   mcpPendingToolWaitByResponse: Map<string, number>;
   /** server 名 → 已等满预算的那次连接（连接状态的 updatedAt）；同一次连接不再等待。 */
   mcpPendingToolWaitExhausted: Map<string, string>;
-  mcpToolsSignature?: string;
+  mcpToolsSignature?: readonly string[];
   /** 最近一次应用快照时的 server 状态分类；ToolSearch 公告与请求工具投影读它。 */
   mcpServerStatusFacts?: McpServerStatusFacts;
   subagentPort?: SubagentPort;

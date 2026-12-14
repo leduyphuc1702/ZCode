@@ -37,7 +37,10 @@ export async function previewContextComposition(
   const { model, traceContext } = input;
   // 可接受的副作用：与技能面板同一条初始化路径（启动 MCP、建记忆与 gen-ui 目录、内存里装好前缀），都不落库。
   await runtime.ensureContextInitialized(traceContext, model);
-  await runtime.initializeMcp(traceContext);
+  // 预览和交互首轮读取同一时刻的目录，避免预览占用串行入口等待慢服务器。
+  await runtime.initializeMcp(traceContext, {
+    background: runtime.mcpStartupPolicy === "background",
+  });
   const contextResult = buildPreviewContextResult(runtime, model);
   // 普通用户轮里 CronPauseSelf 在请求边界隐藏（turn-tool-visibility.ts）；预演按普通轮处理。
   const tools = runtime

@@ -130,8 +130,11 @@ export async function initializeMcp(
     .map((tool) => tool.name)
     .filter((name) => !admitted.has(name));
   if (deniedTools.length) this.mcpServerStatusFacts.deniedTools = deniedTools;
-  const signature = mcpToolsSignature(view.tools);
-  if (signature === this.mcpToolsSignature) return view;
+  const signature = mcpToolsSignature(view, officialCuaServerNames);
+  const previous = this.mcpToolsSignature;
+  if (previous?.length === signature.length && signature.every((part, i) => part === previous[i])) {
+    return view;
+  }
   for (const name of this.registeredMcpToolNames ?? []) this.registry.unregister(name);
   this.registeredMcpToolNames = registerMcpTools(
     this.registry,
@@ -523,12 +526,21 @@ function buildPluginIdByServerName(
   return map;
 }
 
-function mcpToolsSignature(descriptors: readonly McpToolDefinition[]): string {
-  return (
-    descriptors
-      // 名称不变的 schema、权限注解和暴露策略变化同样必须替换定义。
-      .map((tool) => JSON.stringify(tool))
-      .sort()
-      .join("\n")
-  );
+// 快照浅拷贝列表，描述符由 adapter 按版本替换。复用同一对象的序列化，避免每步重复
+// 编码大 schema 和拼接整个目录。无版本目录始终重算，不能把工具名当成权限凭据。
+const toolSignatures = new WeakMap<McpToolDefinition, { version: string; json: string }>();
+
+function mcpToolsSignature(view: McpSessionView, official: ReadonlySet<string>): string[] {
+  const signature = view.tools
+    .map((tool) => {
+      const version = view.servers[tool.serverName]?.toolsVersion;
+      const cached = version && toolSignatures.get(tool);
+      if (cached && cached.version === version) return cached.json;
+      const json = JSON.stringify(tool);
+      if (version) toolSignatures.set(tool, { version, json });
+      return json;
+    })
+    .sort();
+  signature.push(JSON.stringify([...official].sort()));
+  return signature;
 }

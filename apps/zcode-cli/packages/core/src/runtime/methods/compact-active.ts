@@ -285,7 +285,12 @@ async function compactActiveConversationImpl(
     events,
   );
   // 自动/超窗压缩重发已有输入，不能消费后台已更新的能力快照。
-  if (trigger === CompactTrigger.Manual) await this.initializeMcp(turnTraceContext);
+  // 手动压缩只读工具目录，交互会话不应等待无关 MCP 完成连接。
+  if (trigger === CompactTrigger.Manual) {
+    await this.initializeMcp(turnTraceContext, {
+      background: this.mcpStartupPolicy === "background",
+    });
+  }
   throwIfTurnAborted(options.abortSignal);
   // 与主循环同一份工具目录（含本轮禁用规则），由同一个请求准备入口投影。
   // 修复原因：摘要请求另选工具（只带 ToolSearch 相关工具，或超过 100 个时发空列表）时，

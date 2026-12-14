@@ -849,6 +849,52 @@ describe("AgentRuntime MCP integration", () => {
     else expect(after).toBe(before);
   });
 
+  it("reuses versioned descriptors but rechecks changed schemas", async () => {
+    let serializations = 0;
+    const tool = {
+      serverName: "a",
+      toolName: "alpha",
+      inputSchema: { type: "object", properties: {} },
+    };
+    // 只观察描述符本身，provider 对工具投影的序列化不计入。
+    Object.defineProperty(tool, "toJSON", {
+      value: () => {
+        serializations++;
+        return { ...tool };
+      },
+    });
+    const snapshot = { a: { status: mcpStatus("connected"), tools: [tool], toolsVersion: "v1" } };
+    const runtime = createTestAgentRuntime(
+      createSessionId("mcp-stable-signature"),
+      {
+        mode: "build",
+        titleGeneration: { enabled: false },
+        mcp: {
+          enabled: true,
+          servers: { a: { type: "stdio", command: "node", args: [] } },
+        },
+      },
+      {
+        eventStore: createTestSessionEventStore(),
+        mcpStartupPolicy: "background",
+        mcpPort: createSnapshotMcpPort(snapshot, {
+          connectConfiguredServers: () => new Promise(() => {}),
+        }),
+        modelAdapter: createStopModelAdapter(),
+      },
+    );
+    await runtime.executeTurn("first");
+    const first = serializations;
+    const entry = runtime.getToolRegistry().get("mcp__a__alpha");
+    expect(entry).toBeDefined();
+    await runtime.executeTurn("second");
+    expect(serializations).toBe(first);
+    snapshot.a.toolsVersion = "v2";
+    tool.inputSchema.properties = { query: { type: "string" } };
+    await runtime.executeTurn("third");
+    expect(runtime.getToolRegistry().get("mcp__a__alpha")).not.toBe(entry);
+  });
+
   it.each(["preview", "compact"])(
     "does not block interactive %s on a slow server",
     async (path) => {

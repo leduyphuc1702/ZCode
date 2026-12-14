@@ -240,7 +240,7 @@ export class AgentRuntime {
   private mcpServerWaitDeclared = false;
   private readonly mcpPendingToolWaitByResponse = new Map<string, number>();
   private readonly mcpPendingToolWaitExhausted = new Map<string, string>();
-  private mcpToolsSignature?: string;
+  private mcpToolsSignature?: readonly string[];
   private subagentPort?: SubagentPort;
   private readonly getAgentDefinitions: GetAgentDefinitions;
   private readonly prepareAgentDefinitions: ReturnType<
