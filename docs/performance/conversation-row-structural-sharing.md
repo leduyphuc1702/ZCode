@@ -31,7 +31,8 @@ host frame ──► ConversationProjectionStore.handleFrame
 ```
 
 - **池放在 `SessionDataLayer`，不放在 store 里。** keep-warm（默认 30s）过期后 store 会被 close，冷打开会新建 store。但此时旧 snapshot 可能仍被闭包链留着，池必须跨 store 才能让冷打开的新行复用那些仍存活的旧行。
-- **只用 `WeakRef`。** 池本身不延长任何行的寿命。行被 GC 后，由 `FinalizationRegistry` 删除对应条目；删除前要确认条目仍是同一个 `WeakRef`，防止误删后来登记的新行。
+- **只用 `WeakRef`。** 池本身不延长任何行的寿命。清理回调只保存键，执行时检查当前条目是否仍有存活的行，防止误删后来登记的新行。
+- **每个键仅登记当前版本。** 流式更新替换同一行时，先用旧 `WeakRef` 注销清理回调，再登记新版本。旧快照仍可读取原行，不同 topic 的同号行互不影响。连续替换同一行时，清理登记数不随帧数增长。
 - **key 为 `topic + rowId`。** 不同 session 之间不共享。rewind 之后 rowId 可能被复用、内容也可能不同，但共享只发生在值深相等的地方，所以语义是安全的。
 - **`shareStructure(prev, next)`：**
   - 只递归 plain object 和数组；其余类型直接返回 `next`。

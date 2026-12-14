@@ -59,12 +59,9 @@ export function shareStructure<T>(prev: unknown, next: T): T {
  */
 export class ConversationRowPool {
   private readonly rows = new Map<string, WeakRef<ConversationRow>>();
-  private readonly registry = new FinalizationRegistry<{
-    key: string;
-    ref: WeakRef<ConversationRow>;
-  }>(({ key, ref }) => {
-    // 只删仍指向已回收行的条目，避免误删同 key 后来登记的新行。
-    if (this.rows.get(key) === ref) this.rows.delete(key);
+  private readonly registry = new FinalizationRegistry<string>((key) => {
+    // 只回收已失效的条目，不能删除同一键下仍存活的新行。
+    if (!this.rows.get(key)?.deref()) this.rows.delete(key);
   });
 
   private key(topic: string, rowId: number): string {
@@ -74,10 +71,13 @@ export class ConversationRowPool {
   /** 只登记不比较：流式 row.delta 的新字符串本来就是新的，逐帧深比较是纯开销。 */
   remember(topic: string, row: ConversationRow): void {
     const key = this.key(topic, row.rowId);
-    if (this.rows.get(key)?.deref() === row) return;
+    const previous = this.rows.get(key);
+    if (previous?.deref() === row) return;
+    // 流式更新只需清理最新版本，旧快照存活时也不必保留每一帧的清理登记。
+    if (previous) this.registry.unregister(previous);
     const ref = new WeakRef(row);
     this.rows.set(key, ref);
-    this.registry.register(row, { key, ref });
+    this.registry.register(row, key, ref);
   }
 
   shareRow(topic: string, row: ConversationRow): ConversationRow {
