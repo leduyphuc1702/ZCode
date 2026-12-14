@@ -53,6 +53,25 @@ jobs:
           pnpm exec tsc -b packages/shared
           pnpm --workspace-concurrency=2 --filter '@zcode/cli...' -r build
           pnpm typecheck
+      - name: Exercise renderer cache with real Shiki grammars
+        run: |
+          TSX_TSCONFIG_PATH=packages/ui/tsconfig.json node --import tsx --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { highlightCode } from "./packages/ui/src/lib/shikiHighlighter.ts";
+          import { uiMemoryDiagnosticsRegistry } from "./packages/ui/src/lib/memoryDiagnostics.ts";
+          const render = (src, lang, theme) => new Promise(resolve => highlightCode(src, lang, theme, resolve));
+          const src = x => " ".repeat(120) + x + " ".repeat(120);
+          const [a, b, same] = await Promise.all(["a","b","a"].map(x => render(src(x),"js","github-dark")));
+          assert.equal(a, same);
+          assert.equal(b.tokens.flat().map(t=>t.content).join(""), src("b"));
+          for (const lang of ["ts","css","python","rust","java","go","json","html","ruby","js"]) {
+            const result = await render("abc",lang,"github-light");
+            assert.equal(result.tokens[0].map(t=>t.content).join(""), "abc");
+          }
+          const stats = uiMemoryDiagnosticsRegistry.collect();
+          assert.ok(stats["shiki.highlighters"] > 0 && stats["shiki.highlighters"] <= 8);
+          console.log("Shiki highlighters", stats["shiki.highlighters"]);
+          NODE
       - name: Verify compact requests and recovery
         run: |
           pnpm --filter @zcode/core exec vitest run --maxWorkers=1 --no-file-parallelism \

@@ -53,6 +53,7 @@ function normalizeCodeLanguage(language: string): BundledLanguage {
   return FALLBACK_CODE_LANGUAGE;
 }
 
+const MAX_HIGHLIGHTERS = 8;
 const highlighterCache = new Map<
   string,
   Promise<HighlighterGeneric<BundledLanguage, BundledTheme>>
@@ -79,14 +80,9 @@ const getResolvedCodeTheme = (theme?: BundledTheme): BundledTheme => {
   return "github-light";
 };
 
-const getCodeTokensCacheKey = (
-  code: string,
-  language: BundledLanguage,
-  theme: BundledTheme,
-) => {
-  const start = code.slice(0, 100);
-  const end = code.length > 100 ? code.slice(-100) : "";
-  return `${theme}:${language}:${code.length}:${start}:${end}`;
+const getCodeTokensCacheKey = (code: string, language: BundledLanguage, theme: BundledTheme) => {
+  // 同长度 diff 经常只改中间一行，截取首尾会串用另一行的高亮。
+  return `${theme}:${language}:${code}`;
 };
 const getHighlighter = (
   language: BundledLanguage,
@@ -95,6 +91,8 @@ const getHighlighter = (
   const cacheKey = `${theme}:${language}`;
   const cached = highlighterCache.get(cacheKey);
   if (cached) {
+    highlighterCache.delete(cacheKey);
+    highlighterCache.set(cacheKey, cached);
     return cached;
   }
 
@@ -104,8 +102,27 @@ const getHighlighter = (
   });
 
   highlighterCache.set(cacheKey, highlighterPromise);
+  if (highlighterCache.size > MAX_HIGHLIGHTERS) {
+    const oldest = highlighterCache.entries().next().value;
+    if (oldest) {
+      highlighterCache.delete(oldest[0]);
+      // 已登记的同步分词回调先执行，再释放语法资源。后续请求会取得新实例。
+      void disposeHighlighter(oldest[1]);
+    }
+  }
   return highlighterPromise;
 };
+
+async function disposeHighlighter(
+  pending: Promise<HighlighterGeneric<BundledLanguage, BundledTheme>>,
+): Promise<void> {
+  try {
+    const instance = await pending;
+    instance.dispose();
+  } catch (error) {
+    logger.warn("[ShikiHighlighter] 释放高亮器失败", error);
+  }
+}
 
 export const createRawCodeTokens = (code: string): TokenizedCode => ({
   bg: "transparent",
@@ -154,14 +171,15 @@ export const highlightCode = (
     return cached;
   }
 
-  if (callback) {
-    if (!subscribers.has(tokensCacheKey)) {
-      subscribers.set(tokensCacheKey, new Set());
-    }
-    subscribers.get(tokensCacheKey)?.add(callback);
+  const pending = subscribers.get(tokensCacheKey);
+  if (pending) {
+    if (callback) pending.add(callback);
+    return null;
   }
+  subscribers.set(tokensCacheKey, new Set(callback ? [callback] : []));
 
-  getHighlighter(resolvedLanguage, resolvedTheme)
+  const pendingHighlighter = getHighlighter(resolvedLanguage, resolvedTheme);
+  pendingHighlighter
     // oxlint-disable-next-line eslint-plugin-promise(prefer-await-to-then)
     .then((highlighter) => {
       const availableLangs = highlighter.getLoadedLanguages();
@@ -198,6 +216,12 @@ export const highlightCode = (
     })
     // oxlint-disable-next-line eslint-plugin-promise(prefer-await-to-then), eslint-plugin-promise(prefer-await-to-callbacks)
     .catch((error) => {
+      // 失败后允许重试，但不能驱逐同名的新实例。
+      const key = `${resolvedTheme}:${resolvedLanguage}`;
+      if (highlighterCache.get(key) === pendingHighlighter) {
+        highlighterCache.delete(key);
+        void disposeHighlighter(pendingHighlighter);
+      }
       // Shiki 加载或 tokenize 失败，组件会停留在无高亮的 rawTokens 状态。
       logger.error(
         `[ShikiHighlighter] 代码高亮失败: language=${resolvedLanguage}, theme=${resolvedTheme}`,
