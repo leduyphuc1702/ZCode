@@ -1,5 +1,7 @@
 # Conversation materialization
 
+桌面入口负责加载可选的 Node-API 模块。投影只接收同步字节编解码器，加载失败仍走 Wasm。原生路径与 Wasm 共享格式、长度和 CRC 校验，均不得持有 JS 缓冲区。
+
 本模块从已有 ProductProjection 生成可传输视图，并在未发布的候选投影上执行批量 hydration。它不拥有 session、订阅、accepted queue、delta 日志或时钟，也不执行 IO。
 
 - publisher 保留唯一投影引用、订阅 registry、保留日志、帧 reservation 和背压水位。

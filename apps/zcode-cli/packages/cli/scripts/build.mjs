@@ -193,7 +193,12 @@ export const buildCli = async ({
 
   await build({
     banner: {
-      js: codec ? `#!/usr/bin/env node\n/*! lz4_flex\n${codec.license}*/` : "#!/usr/bin/env node",
+      // 只允许从打包应用的 Resources/glm 加载，不能从当前工作区搜索原生模块。
+      js: codec
+        ? `#!/usr/bin/env node\n/*! lz4_flex\n${codec.license}*/\n` +
+          "var __ZCODE_NATIVE_REPLAY__ = process.versions.electron && process.resourcesPath && " +
+          '(() => require(require("node:path").join(process.resourcesPath, "glm", "replay_codec.node")));'
+        : "#!/usr/bin/env node",
     },
     bundle: true,
     define: {

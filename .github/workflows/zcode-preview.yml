@@ -41,6 +41,8 @@ jobs:
           cargo test --locked
           cargo build --locked --release --target wasm32-unknown-unknown
           test -s target/wasm32-unknown-unknown/release/replay_codec.wasm
+          cargo build --locked --release --features native
+          cp target/release/libreplay_codec.so target/release/replay_codec.node
       - name: Install pinned workspace dependencies
         run: |
           npm install --global pnpm@10.33.2
@@ -106,6 +108,12 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts || pnpm install --offline --frozen-lockfile --ignore-scripts
           node node_modules/electron/install.js
           pnpm --filter @zcode/desktop run postinstall
+      - name: Build and exercise the arm64 Node-API module
+        working-directory: apps/zcode-cli/tools/replay-codec
+        run: |
+          RUSTFLAGS="-C link-arg=-undefined -C link-arg=dynamic_lookup" cargo build --locked --release --features native
+          cp target/release/libreplay_codec.dylib target/release/replay_codec.node
+          node --test --test-name-pattern='native replay' ../../packages/cli/tests/build.test.mjs
       - name: Build the Apple Silicon desktop app
         run: |
           pnpm exec tsc -b packages/shared
@@ -114,6 +122,7 @@ jobs:
       - name: Package, verify and zip Preview
         working-directory: packages/desktop
         run: |
+          cp "$GITHUB_WORKSPACE/apps/zcode-cli/tools/replay-codec/target/release/replay_codec.node" bundled-agents/darwin-arm64/glm/
           pnpm exec electron-builder --config electron-builder.config.js --mac --arm64 --dir --publish never
           app="dist/mac-arm64/ZCode Preview.app"
           cli="$app/Contents/Resources/glm/zcode.cjs"
@@ -129,6 +138,13 @@ jobs:
           NODE
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
+          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/ZCode Preview" -e '
+            const addon = require(process.argv[1]);
+            const data = Buffer.alloc(8192, 42);
+            const size = addon.compressPreview(data, data.length);
+            if (!size || addon.expandPreview(data, size, data.length) !== data.length ||
+                !data.equals(Buffer.alloc(8192, 42))) process.exit(1);
+          ' "$PWD/$app/Contents/Resources/glm/replay_codec.node"
           ditto -c -k --keepParent "$app" "$RUNNER_TEMP/ZCode-Preview-arm64.zip"
           cd "$RUNNER_TEMP"
           shasum -a 256 ZCode-Preview-arm64.zip > SHA256SUMS

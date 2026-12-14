@@ -3,8 +3,13 @@ import { crc32 } from "node:zlib";
 import type { ConversationDelta, ToolCallRow } from "@zcode/shared/zcode-protocol-v4";
 
 declare const __ZCODE_REPLAY_CODEC__: string | undefined;
+type NativeCodec = {
+  compressPreview(data: Buffer, length: number): number;
+  expandPreview(data: Buffer, length: number, expected: number): number;
+};
+declare const __ZCODE_NATIVE_REPLAY__: (() => NativeCodec) | undefined;
 type Codec = {
-  memory: WebAssembly.Memory;
+  memory: { buffer: ArrayBuffer };
   buffer(): number;
   pack(length: number): number;
   unpack(length: number, expected: number): number;
@@ -14,6 +19,31 @@ const MIN_CHARS = 1024;
 const MAX_CHARS = 4096;
 const CODE_UNIT_BYTES = 2;
 const MAX_PACKED_RATIO = 0.75;
+
+function createCodec(wasm: string): Codec {
+  if (typeof __ZCODE_NATIVE_REPLAY__ === "function") {
+    try {
+      const native = __ZCODE_NATIVE_REPLAY__();
+      const memory = { buffer: new ArrayBuffer(MAX_CHARS * CODE_UNIT_BYTES) };
+      const data = Buffer.from(memory.buffer);
+      if (
+        typeof native.compressPreview === "function" &&
+        typeof native.expandPreview === "function"
+      ) {
+        return {
+          memory,
+          buffer: () => 0,
+          pack: (length) => native.compressPreview(data, length),
+          unpack: (length, expected) => native.expandPreview(data, length, expected),
+        };
+      }
+    } catch {
+      // 架构不匹配或宿主禁用原生扩展时，已有 Wasm 仍可处理续传。
+    }
+  }
+  const module = new WebAssembly.Module(Buffer.from(wasm, "base64"));
+  return new WebAssembly.Instance(module).exports as unknown as Codec;
+}
 
 type PackedPreview = {
   row: ToolCallRow;
@@ -39,8 +69,7 @@ export function retainReplayDeltas(deltas: ConversationDelta[]): ReplayDeltas {
   }
   try {
     if (!codec) {
-      const module = new WebAssembly.Module(Buffer.from(__ZCODE_REPLAY_CODEC__, "base64"));
-      codec = new WebAssembly.Instance(module).exports as Codec;
+      codec = createCodec(__ZCODE_REPLAY_CODEC__);
     }
     const offset = codec.buffer();
     const length = fullText.length * CODE_UNIT_BYTES;

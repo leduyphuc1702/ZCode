@@ -10,6 +10,12 @@ crate-type = ["cdylib"]
 [dependencies]
 lz4_flex = { version = "=0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 
+napi = { version = "2", default-features = false, features = ["napi4"], optional = true }
+napi-derive = { version = "2", default-features = false, optional = true }
+
+[features]
+native = ["dep:napi", "dep:napi-derive"]
+
 [profile.release]
 opt-level = "s"
 panic = "abort"

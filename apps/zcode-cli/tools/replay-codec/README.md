@@ -1,5 +1,12 @@
 # Optional Rust replay compression
 
+The desktop Preview build can also use a native Node-API module. It must
+match the target architecture and pass the same byte-for-byte replay tests.
+Only the packaged CLI loads the bundled module. Unsupported platforms and
+failed module loads keep the Wasm path, then the original uncompressed path.
+The module accepts an 8192-byte scratch buffer and never retains JavaScript
+memory, user data, or session identifiers. Invalid lengths return zero.
+
 From this directory, run these commands before building the CLI.
 
 ```sh

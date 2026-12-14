@@ -47,6 +47,47 @@ pub extern "C" fn unpack(len: usize, expected: usize) -> usize {
     })
 }
 
+// Node-API 与 Wasm 使用同一 LZ4 块格式。JS 只传入同步借用的预览缓冲区。
+#[cfg(feature = "native")]
+mod native {
+    use super::*;
+    use napi::bindgen_prelude::Buffer;
+    use napi_derive::napi;
+
+    #[napi]
+    pub fn compress_preview(mut data: Buffer, length: u32) -> u32 {
+        let len = length as usize;
+        if len == 0 || len > CAPACITY || len > data.len() {
+            return 0;
+        }
+        BUFFER.with_borrow_mut(|scratch| match compress_into(&data[..len], scratch) {
+            Ok(size) if size < len => {
+                data[..size].copy_from_slice(&scratch[..size]);
+                size as u32
+            }
+            _ => 0,
+        })
+    }
+
+    #[napi]
+    pub fn expand_preview(mut data: Buffer, length: u32, expected: u32) -> u32 {
+        let len = length as usize;
+        let expected = expected as usize;
+        if len == 0 || len >= expected || expected > CAPACITY || expected > data.len() {
+            return 0;
+        }
+        BUFFER.with_borrow_mut(|scratch| {
+            match decompress_into(&data[..len], &mut scratch[..expected]) {
+                Ok(size) if size == expected => {
+                    data[..size].copy_from_slice(&scratch[..size]);
+                    size as u32
+                }
+                _ => 0,
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

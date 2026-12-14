@@ -16,6 +16,91 @@ import {
   resolveBuildExternal,
 } from "../scripts/build.mjs";
 
+test("native replay handles the same bytes as Wasm and rejects malformed input", async (t) => {
+  const root = new URL("../../../tools/replay-codec/target/", import.meta.url);
+  const path = fileURLToPath(new URL("release/replay_codec.node", root));
+  const { existsSync } = await import("node:fs");
+  if (!existsSync(path)) return t.skip("no native replay module");
+  const { createRequire } = await import("node:module");
+  const native = createRequire(import.meta.url)(path);
+  const wasm = await readFile(new URL("wasm32-unknown-unknown/release/replay_codec.wasm", root));
+  const { exports: codec } = new WebAssembly.Instance(new WebAssembly.Module(wasm));
+  const data = Buffer.alloc(8192);
+  const shared = Buffer.from(codec.memory.buffer, codec.buffer(), data.length);
+  assert.equal(native.compressPreview(Buffer.alloc(2), 10), 0);
+  assert.equal(native.expandPreview(data, 0, 5), 0);
+  assert.equal(native.compressPreview(data, 8193), 0);
+  assert.equal(native.expandPreview(data, 8192, 8193), 0);
+  const original = Buffer.from("文😀\ud800".repeat(1024), "utf16le");
+  original.copy(data);
+  const packed = native.compressPreview(data, original.length);
+  assert.ok(packed > 0 && packed < original.length);
+  data.copy(shared, 0, 0, packed);
+  assert.equal(codec.unpack(packed, original.length), original.length);
+  assert.deepEqual(shared, original);
+  const length = codec.pack(original.length);
+  shared.copy(data, 0, 0, length);
+  assert.equal(native.expandPreview(data, length, original.length), original.length);
+  assert.deepEqual(data, original);
+
+  // 同一投影分别走原生、Wasm 及原生加载失败的降级路径。
+  const output = await build({
+    entryPoints: [
+      fileURLToPath(
+        new URL(
+          "../../bootstrap/src/zcode-protocol-v4/materialization/replay-preview.ts",
+          import.meta.url,
+        ),
+      ),
+    ],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    write: false,
+  });
+  for (const mode of ["native", "wasm", "unavailable"]) {
+    let used = 0;
+    const module = { exports: {} };
+    runInNewContext(output.outputFiles[0].text, {
+      module,
+      require: createRequire(import.meta.url),
+      __ZCODE_REPLAY_CODEC__: wasm.toString("base64"),
+      __ZCODE_NATIVE_REPLAY__:
+        mode === "wasm"
+          ? undefined
+          : () => {
+              if (mode === "unavailable") throw new Error("missing addon");
+              return {
+                ...native,
+                compressPreview(...args) {
+                  used++;
+                  return native.compressPreview(...args);
+                },
+              };
+            },
+    });
+    const { retainReplayDeltas, readReplayDeltas } = module.exports;
+    const fullText = original.toString("utf16le");
+    const deltas = [
+      {
+        op: "row.upserted",
+        row: {
+          kind: "toolCall",
+          toolName: "Bash",
+          outputPreview: { fullText, text: fullText.slice(-107) },
+        },
+      },
+    ];
+    const entry = retainReplayDeltas(deltas);
+    assert.ok(entry.packed?.length > 0);
+    assert.equal(used, mode === "native" ? 1 : 0);
+    const log = [{ seq: 1, deltas: entry }];
+    assert.equal(JSON.stringify(readReplayDeltas(log, 0)), JSON.stringify(deltas));
+    entry.packed.fill(0);
+    assert.equal(readReplayDeltas(log, 0), null);
+  }
+});
+
 test("CLI build can run without a Rust toolchain or a replay module", async () => {
   const directory = await mkdtemp(join(tmpdir(), "zcode-no-replay-"));
   try {
