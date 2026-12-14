@@ -138,6 +138,8 @@ interface ConversationResyncResult {
 }
 ```
 
+conversation 的 CLI publisher 在任一上限被突破时按 seq 淘汰最早整条，floorSeq 推进到最后淘汰的 seq。单条超限仍送达在线订阅者，只跳过历史保留。旧游标按原规则恢复快照，不修改持久记录。
+
 服务端裁决（CLI）：`base.logEpoch === 当前 epoch` 且 `base.seq` 在保留窗内并且未要求
 `forceSnapshot` → `resume`；否则 → `snapshot`。resync 根据客户端 base 重新生成 recovery frame，
 不能从 publisher `sentSeq` 猜客户端状态；它保持 owned `subscriptionId/topic/profile`，并作废旧
@@ -1668,7 +1670,7 @@ type ConversationTelemetryFact = ConversationTelemetryFactBase &
 | 并发 assembly / decoded staging / timeout | 32 / 32 MiB / 30s                                                         | 05/§3.2               |
 | flushWindowMs                             | continuous 30ms / replayable 150ms（可按 RTT 自适应至 200ms）             | 05                    |
 | 每订阅者通道缓冲                          | filter+coalesce 后同时 ≤500 op、≤1 MiB；任一超限 → 清空 + snapshot resync | 05                    |
-| 事件保留窗（内存日志）                    | 每 session 2000 条（08 开放问题口径）                                     | 05/§9.2B              |
+| 事件保留窗（内存日志）                    | 每 session 最多 2000 条，conversation 另限 4 MiB（按各条原始 deltas 数组的 UTF-8 JSON 字节累计）                                     | 05/§9.2B              |
 | snapshot 尾部窗口                         | 60 rows                                                                   | 02「一屏」参数化      |
 | `rows/range` limit                        | ≤ 200                                                                     | §7.1                  |
 | tool output 流式上限                      | continuous 256 KiB；replayable 0（不流）                                  | 05                    |

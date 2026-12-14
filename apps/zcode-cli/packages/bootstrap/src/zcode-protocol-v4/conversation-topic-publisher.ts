@@ -36,7 +36,6 @@ import {
   clampWorkflowRunsForLegacy,
   coalesceConversationDeltas,
   filterConversationDeltasForProfile,
-  utf8JsonByteLength,
 } from "@zcode/shared/zcode-protocol-v4";
 import { encodeConversationDeltasForLegacy } from "./conversation-workflow-run-deltas.js";
 import {
@@ -52,6 +51,7 @@ import type { TopicFrameReservation } from "./topic-frame-reservation.js";
 
 import {
   applyConversationEvent,
+  coldHydrationJsonByteLength,
   conversationPlans,
   conversationRowsRange,
   conversationWireSnapshot,
@@ -67,10 +67,10 @@ export {
   PROJECTION_TERMINAL_RESERVE_BYTES,
 } from "./materialization/index.js";
 
-interface LogEntry {
-  seq: number;
-  deltas: ConversationDelta[];
-}
+type LogEntry = { seq: number; deltas: ConversationDelta[]; bytes: number };
+
+// 工具输出反复更新时，条数上限挡不住旧版本占满内存。只限制续传日志，不截断在线数据。
+const MAX_REPLAY_LOG_BYTES = 4 * 1024 * 1024;
 
 interface Subscription {
   subscriptionId: string;
@@ -199,7 +199,7 @@ export function appendConversationSubscriberBuffer(
   );
   const deltas = coalesceConversationDeltas([...current, ...incoming]);
   if (deltas.length > maxOps) return { kind: "overflow" };
-  const encodedBytes = utf8JsonByteLength({ kind: "deltas", deltas });
+  const encodedBytes = coldHydrationJsonByteLength({ kind: "deltas", deltas });
   if (encodedBytes > byteLimit) return { kind: "overflow" };
   return { kind: "buffered", deltas, encodedBytes };
 }
@@ -213,6 +213,7 @@ export class ConversationTopicPublisher {
   private readonly subscriberBufferMaxBytes: number;
   /** 有界日志：seq 升序；resume 只在 (floorSeq, currentSeq] 内合法。 */
   private readonly log: LogEntry[] = [];
+  private logBytes = 0;
   /** 保留窗下界：base.seq < floorSeq 的恢复请求已无法无损续传 → 只能 snapshot。 */
   private floorSeq = 0;
   private readonly subscriptions = new Map<string, Subscription>();
@@ -468,10 +469,14 @@ export class ConversationTopicPublisher {
   }
 
   private appendDeltas(seq: number, deltas: ConversationDelta[]): void {
-    this.log.push({ seq, deltas });
-    while (this.log.length > this.retention) {
+    const bytes = coldHydrationJsonByteLength(deltas);
+    this.log.push({ seq, deltas, bytes });
+    this.logBytes += bytes;
+    while (this.log.length > this.retention || this.logBytes > MAX_REPLAY_LOG_BYTES) {
       const evicted = this.log.shift();
-      if (evicted) this.floorSeq = evicted.seq;
+      if (!evicted) break;
+      this.logBytes -= evicted.bytes;
+      this.floorSeq = evicted.seq;
     }
     if (deltas.length === 0) return;
     for (const subscription of this.subscriptions.values()) {
@@ -507,22 +512,14 @@ export class ConversationTopicPublisher {
     // 重放不能先清空当前 projection/log/subscription delivery，再逐条 replay：
     // 任一普通 reducer 异常都会把 topic 留在半重放状态。候选 publisher 不承接订阅，
     // 完整 replay（含 logical size 校验）成功后才一次 adopt 权威数据面。
-    let candidate = new ConversationTopicPublisher(this.sessionId, this.logEpoch, {
-      now: this.now,
-      retention: this.retention,
-      subscriberBufferMaxOps: this.subscriberBufferMaxOps,
-      subscriberBufferMaxBytes: this.subscriberBufferMaxBytes,
-    });
+    const { now, retention, subscriberBufferMaxOps, subscriberBufferMaxBytes } = this;
+    const limits = { now, retention, subscriberBufferMaxOps, subscriberBufferMaxBytes };
+    let candidate = new ConversationTopicPublisher(this.sessionId, this.logEpoch, limits);
     const usedBatchHydration = candidate.tryBatchHydration(events);
     if (!usedBatchHydration) {
       // 保守上界超限不代表权威 projection 一定超限；重新从空候选走原逐事件原子
       // admission，保留 16MiB fail-closed 与“拒绝单个 oversize 后继续终态”的旧语义。
-      candidate = new ConversationTopicPublisher(this.sessionId, this.logEpoch, {
-        now: this.now,
-        retention: this.retention,
-        subscriberBufferMaxOps: this.subscriberBufferMaxOps,
-        subscriberBufferMaxBytes: this.subscriberBufferMaxBytes,
-      });
+      candidate = new ConversationTopicPublisher(this.sessionId, this.logEpoch, limits);
       for (const event of events) {
         try {
           candidate.ingest(event);
@@ -588,10 +585,12 @@ export class ConversationTopicPublisher {
       // 定点撤销。rehydrate 本来就要求所有现有订阅 resync，因此在当前 seq 建立 snapshot
       // recovery boundary；此后新事件仍从该水位正常 resume，不改变 replayable 恢复语义。
       this.log.splice(0, this.log.length);
+      this.logBytes = 0;
       this.floorSeq = candidate.currentSeq;
     } else {
       // strict fallback 没有延迟 materialization，完整保留原有 retained-log 恢复语义。
       this.log.splice(0, this.log.length, ...candidate.log);
+      this.logBytes = candidate.logBytes;
       this.floorSeq = candidate.floorSeq;
     }
     this.wireSnapshotBytesUpperBound = candidate.wireSnapshotBytesUpperBound;

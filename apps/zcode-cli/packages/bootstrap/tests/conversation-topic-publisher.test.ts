@@ -208,6 +208,38 @@ describe("subscribe(base) 裁决矩阵", () => {
     ).toBe("resume");
   });
 
+  it.each(["continuous", "replayable"] as const)(
+    "%s：字节上限先于条数淘汰，旧游标恢复快照，边界游标继续增量",
+    (deliveryProfile) => {
+      const log = makeLog(0);
+      const turn = { turnId: "turn-1" };
+      log.push(SessionEventType.TurnStarted, { turnNumber: 1, input: "任务" }, turn);
+      log.push(
+        SessionEventType.ModelStreaming,
+        { kind: "text_start", delta: "", done: false },
+        turn,
+      );
+      const before = log.events.length;
+      // 5 × 900 KiB > 4 MiB；只按 JS 字符计数会漏掉这次淘汰。
+      const delta = "文".repeat(300 * 1024);
+      for (let i = 0; i < 5; i++) {
+        log.push(SessionEventType.ModelStreaming, { kind: "text_delta", delta, done: false }, turn);
+      }
+      const publisher = publisherWith(log.events);
+      const subscribe = (seq: number) =>
+        publisher.subscribe({
+          connectionId: "conn-1",
+          base: { logEpoch: "epoch-1", seq },
+          deliveryProfile,
+        });
+      expect(subscribe(before).frame?.payload.kind).toBe("snapshot");
+      const resumed = subscribe(before + 1);
+      expect(resumed.ack.mode).toBe("resume");
+      expect(resumed.frame?.fromSeq).toBe(before + 1);
+      expect(resumed.frame?.toSeq).toBe(log.events.length);
+    },
+  );
+
   it("base.seq === 当前水位 → resume 且无初始帧", () => {
     const log = makeLog(1);
     const publisher = publisherWith(log.events);
