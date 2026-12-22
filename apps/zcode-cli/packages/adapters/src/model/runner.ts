@@ -298,6 +298,7 @@ export class AiSdkModelAdapter {
       requestCapabilities: resolveModelRequestCapabilities(
         options.providerConfig.api.type,
         options.providerConfig.access,
+        resolved.modelId,
       ),
       providerId: resolved.providerId,
       modelId: resolved.modelId,

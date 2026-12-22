@@ -11,3 +11,12 @@ it.each([
   expect(capabilities.dropReasoningOnlyOrBlankAssistants).toBe(anthropic);
   expect(capabilities.toolSearch?.protocolSupported).toBe(anthropic);
 });
+
+it.each([
+  ["anthropic-messages", "claude-opus-5-6", true],
+  ["anthropic-messages", "glm-5", false],
+  ["openai-chat-completions", "claude-opus-5-6", false],
+])("declares the long prompt cache only for Claude on %s (%s)", (apiType, modelId, expected) => {
+  const capabilities = resolveModelRequestCapabilities(apiType, { type: "api-key" }, modelId);
+  expect(capabilities.longPromptCacheTtl).toBe(expected);
+});

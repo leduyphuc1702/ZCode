@@ -37,6 +37,8 @@ interface MessageProjectionInput {
   entries: readonly RuntimeMessageEntry[];
   applyCacheControl?: boolean;
   skipCacheWrite?: boolean;
+  /** 请求方希望缓存跨过较长空闲；模型没有声明能力时仍用 provider 默认时长。 */
+  longCacheTtl?: boolean;
   model: Model;
   loadedToolCallIds?: ReadonlySet<string>;
 }
@@ -68,6 +70,7 @@ export function prepareRuntimeProviderRequest(
     loadedToolCallIds: exposure.loadedToolCallIds,
     applyCacheControl: input.applyCacheControl,
     skipCacheWrite: input.skipCacheWrite,
+    longCacheTtl: input.longCacheTtl,
   });
   return {
     request: {
@@ -90,8 +93,12 @@ export function buildRuntimeProviderRequestMessages(
   runtime: RequestRuntime,
   input: MessageProjectionInput,
 ): ProviderRequestMessageProjectionResult {
+  const { longCacheTtl, ...projectionInput } = input;
   return buildProviderRequestMessages({
-    ...input,
+    ...projectionInput,
+    ...(longCacheTtl && input.model.requestCapabilities?.longPromptCacheTtl
+      ? { cacheTtl: "1h" as const }
+      : {}),
     useMidConversationSystem: shouldUseMidConversationSystem(runtime.config, input.model),
     ...requestCapabilityProjectionOptions(input.model),
   });

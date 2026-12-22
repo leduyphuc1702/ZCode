@@ -66,6 +66,19 @@ conversation history therefore carries the frozen prefix, and every request that
 (main loop, compaction, memory extraction) sends the same bytes. Announcements still use the fresh
 build result. A record captures the leading system messages of the request that records it.
 
+## Cache lifetime
+
+The snapshot stores the cache breakpoints without a lifetime. The request projection sets it: when the
+model declares `requestCapabilities.longPromptCacheTtl` (Claude models on the Anthropic Messages
+protocol), main-loop requests of a main session send `ttl: "1h"` on every breakpoint, system blocks
+included. Providers reject a longer breakpoint after a shorter one, so the projection never mixes
+lifetimes in one request. The lifetime is not part of the cached prefix, so a restored snapshot still
+matches.
+
+Subagents, workflow actors, automation turns, turns pinned to an execution model, compaction summaries, memory
+extraction and goal verification keep the 5-minute default. A 1-hour write costs 2x the input price
+instead of 1.25x and pays off only when the session is idle for longer than 5 minutes.
+
 ## Compaction, fork, rewind
 
 - After a successful compaction (manual, auto or reactive) the snapshot is cleared: the runtime drops

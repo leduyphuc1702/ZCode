@@ -1288,6 +1288,41 @@ describe("buildProviderRequestMessages", () => {
     expect(result.diagnostics.latestRealUserMessageIndex).toBe(-1);
   });
 
+  it.each([
+    { capability: true, longCacheTtl: true, ttl: "1h" },
+    { capability: false, longCacheTtl: true, ttl: undefined },
+    { capability: true, longCacheTtl: false, ttl: undefined },
+  ])(
+    "uses one ttl for every cache breakpoint (capability $capability, requested $longCacheTtl)",
+    ({ capability, longCacheTtl, ttl }) => {
+      const model = {
+        ...createTestRuntimeModel({ generateText: async () => ({ text: "" }) as never }),
+        requestCapabilities: { longPromptCacheTtl: capability },
+      };
+      // 恢复的快照：system 断点没有 ttl。
+      const system = {
+        role: "system" as const,
+        content: "stable",
+        cacheControl: { type: "ephemeral" as const },
+      };
+      const result = buildRuntimeProviderRequestMessages(
+        { config: {} },
+        {
+          model,
+          entries: [entry(system), entry(user("hello"), "real_user")],
+          applyCacheControl: true,
+          longCacheTtl,
+        },
+      );
+
+      expect(result.messages.map((message) => message.cacheControl)).toEqual([
+        { type: "ephemeral", ...(ttl ? { ttl } : {}) },
+        { type: "ephemeral", ...(ttl ? { ttl } : {}) },
+      ]);
+      expect(system.cacheControl).toEqual({ type: "ephemeral" });
+    },
+  );
+
   it.each([true, false])("reads the fold switch from the model capability (%s)", (fold) => {
     const model = {
       ...createTestRuntimeModel({

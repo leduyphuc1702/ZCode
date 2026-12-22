@@ -66,6 +66,8 @@ export function buildProviderRequestMessages(input: {
   entries: readonly RuntimeMessageEntry[];
   applyCacheControl?: boolean;
   skipCacheWrite?: boolean;
+  /** 本次请求所有缓存断点的时长；不传时用 provider 默认的 5 分钟。 */
+  cacheTtl?: "1h";
   useMidConversationSystem?: boolean;
   /** 由模型请求能力决定；不传时不折叠、不补换行（OpenAI 兼容协议、估算与 microcompact）。 */
   foldRemindersIntoToolResults?: boolean;
@@ -154,6 +156,9 @@ export function buildProviderRequestMessages(input: {
           skipCacheWrite: input.skipCacheWrite === true,
         })
       : undefined;
+  if (input.applyCacheControl === true && input.cacheTtl) {
+    applyCacheTtl(messages, input.cacheTtl);
+  }
 
   return {
     messages,
@@ -599,6 +604,15 @@ function finalizeLatestNonSystemMessageCacheControl(
     cacheControl: { type: "ephemeral" },
   };
   return cacheControlIndex;
+}
+
+// provider 要求长时长断点排在短时长之前。恢复的 prompt 快照里 system 断点没有 ttl，
+// 只给最后一条消息加 1h 会被拒绝，所以在投影末尾统一改写全部断点，不改写快照。
+function applyCacheTtl(messages: ModelInputMessage[], ttl: "1h"): void {
+  for (const [index, message] of messages.entries()) {
+    if (!message.cacheControl) continue;
+    messages[index] = { ...message, cacheControl: { ...message.cacheControl, ttl } };
+  }
 }
 
 function findPreviousNonSystemMessageIndex(

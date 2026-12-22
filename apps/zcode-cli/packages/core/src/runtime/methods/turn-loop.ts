@@ -215,6 +215,12 @@ export async function runRegularTurnLoop(
       registry: this.getToolRegistry(),
       entries: requestEntries,
       applyCacheControl: true,
+      // 用户读结果、写下一条输入常超过 5 分钟，过期后整段历史要重新写入缓存。
+      // 子 agent、工作流 actor、定时任务与固定执行模型的闲时轮次连续运行，不付 1 小时写入的溢价。
+      longCacheTtl:
+        querySourceForTask(this.config.taskType) === "main_turn" &&
+        state.automationId === undefined &&
+        state.modelSelectionScope !== "execution",
     });
     // 主会话没有可用的 prompt 快照时，按本次请求的前缀记录 system。
     await recordPromptSnapshot(this, {

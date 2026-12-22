@@ -50,6 +50,8 @@ export interface Model {
     readonly foldRemindersIntoToolResults?: boolean;
     /** 协议的请求不带没有工具调用、没有可见内容（只有思考和空白文字）的回复时为 true，投影第一步删除这类回复。 */
     readonly dropReasoningOnlyOrBlankAssistants?: boolean;
+    /** provider 接受 1 小时的 prompt cache 断点时为 true；主会话主循环据此延长缓存。 */
+    readonly longPromptCacheTtl?: boolean;
   };
   readonly providerId: ModelProviderId;
   readonly modelId: ModelId;
