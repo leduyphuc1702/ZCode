@@ -73,17 +73,30 @@ export function applyConversationDelta(
   snapshot: ConversationSnapshot,
   delta: ConversationDelta,
 ): ConversationSnapshot {
+  return applyDelta(snapshot, delta, false);
+}
+
+// 同一帧逐条复制整个历史窗口会产生大量短命数组。只有本批次新建且尚未发布的窗口可以复用。
+function applyDelta(
+  snapshot: ConversationSnapshot,
+  delta: ConversationDelta,
+  ownsWindow: boolean,
+): ConversationSnapshot {
   switch (delta.op) {
-    case "row.appended":
+    case "row.appended": {
+      // 首次追加用 concat 一次分配，避免复制后 push 触发扩容并长期保留额外容量。
+      const window = ownsWindow ? snapshot.rows.window : snapshot.rows.window.concat(delta.row);
+      if (ownsWindow) window.push(delta.row);
       return {
         ...snapshot,
         rows: {
           ...snapshot.rows,
-          window: [...snapshot.rows.window, delta.row],
+          window,
           totalCount: snapshot.rows.totalCount + 1,
           firstRowId: snapshot.rows.firstRowId ?? delta.row.rowId,
         },
       };
+    }
     case "row.upserted": {
       // 窗口内 rowId 唯一（rows.ts：session 内单调、永不复用），从尾部查找与从头查找结果相同。
       // upsert/delta 的目标几乎总是尾部的流式行；从头 findIndex 会让每条 delta 都扫描整段历史。
@@ -92,7 +105,7 @@ export function applyConversationDelta(
       );
       // §4.3：未加载 rowId = no-op（被逐出的行只能经 rows/range 取回）。
       if (index === -1) return snapshot;
-      const window = [...snapshot.rows.window];
+      const window = ownsWindow ? snapshot.rows.window : [...snapshot.rows.window];
       window[index] = delta.row;
       return { ...snapshot, rows: { ...snapshot.rows, window } };
     }
@@ -124,7 +137,7 @@ export function applyConversationDelta(
       );
       const target = snapshot.rows.window[index];
       if (index === -1 || target === undefined) return snapshot;
-      const window = [...snapshot.rows.window];
+      const window = ownsWindow ? snapshot.rows.window : [...snapshot.rows.window];
       window[index] = appendToRow(target, delta.path, delta.append);
       return { ...snapshot, rows: { ...snapshot.rows, window } };
     }
@@ -159,7 +172,7 @@ export function applyConversationDeltas(
 ): ConversationSnapshot {
   let current = snapshot;
   for (const delta of deltas) {
-    current = applyConversationDelta(current, delta);
+    current = applyDelta(current, delta, current.rows.window !== snapshot.rows.window);
   }
   return current;
 }
