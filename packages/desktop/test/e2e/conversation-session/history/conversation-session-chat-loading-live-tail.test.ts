@@ -534,14 +534,8 @@ async function installChatLoadingLayoutProbe() {
       const liveRect = liveTail?.getBoundingClientRect();
       const slotRect = slot?.getBoundingClientRect();
       const loadingRect = loading?.getBoundingClientRect();
-      const iconRect = loading?.querySelector("[data-chat-loading-icon]")?.getBoundingClientRect();
-      // Loading 已改为 SVG 球体，旧点阵类名已删除；继续验证图标居中和文字间距。
-      const glyphRect = loading
-        ?.querySelector("[data-chat-loading-icon] svg")
-        ?.getBoundingClientRect();
-      const labelRect = loading
-        ?.querySelector("[data-chat-loading-icon] + span")
-        ?.getBoundingClientRect();
+      // 球体图标逐帧重绘占用 CPU/GPU，已移除；改为验证文字从 Loading 左缘开始。
+      const labelRect = loading?.querySelector(".animated-gradient-text")?.getBoundingClientRect();
       const dockRect = dock?.getBoundingClientRect();
       const bottomGap = Math.max(
         0,
@@ -576,16 +570,7 @@ async function installChatLoadingLayoutProbe() {
           );
         }),
         loadingAligned: Boolean(
-          iconRect &&
-          glyphRect &&
-          labelRect &&
-          loadingRect &&
-          iconRect.width === 16 &&
-          iconRect.height === 16 &&
-          Math.abs(labelRect.left - iconRect.right - 8) < 0.1 &&
-          Math.abs(labelRect.left - loadingRect.left - 24) < 0.1 &&
-          Math.abs(glyphRect.left + glyphRect.width / 2 - iconRect.left - 8) < 0.1 &&
-          Math.abs(glyphRect.top + glyphRect.height / 2 - iconRect.top - 8) < 0.1,
+          labelRect && loadingRect && Math.abs(labelRect.left - loadingRect.left) < 0.1,
         ),
         scrollHeight: timeline.scrollHeight,
         scrollTop: timeline.scrollTop,
