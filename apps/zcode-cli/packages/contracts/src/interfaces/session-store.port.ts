@@ -1301,7 +1301,8 @@ export interface SessionStorePort {
     messageID: MessageId;
   }): Promise<MessageWithParts | null>;
   /**
-   * index 仅供索引快照派生：可清空 reasoning.text 和 tool 的 raw/output/error 正文。
+   * index 供不看这些正文的读取方使用（索引快照、Memory 提取判定、compact 保留段等）：
+   * 可清空 reasoning.text 和 tool 的 raw/output/error 正文。
    * 数量、顺序、info、input、metadata 及其它字段保持完整，供待办、用量和状态计算。
    * 缺省/full 保留全部内容；index 结果不能写回持久层或用于恢复模型上下文。
    */

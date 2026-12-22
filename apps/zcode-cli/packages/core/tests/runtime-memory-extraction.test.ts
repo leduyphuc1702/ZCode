@@ -849,10 +849,13 @@ describe("AgentRuntime background Memory extraction", () => {
     const baseSessionStore = createMemorySessionStore();
     const messageReadStacks: string[] = [];
     const sessionReadStacks: string[] = [];
+    const extractionProfiles = new Set<string | undefined>();
     const sessionStore: SessionStorePort = {
       ...baseSessionStore,
       async messages(input) {
-        messageReadStacks.push(new Error().stack ?? "");
+        const stack = new Error().stack ?? "";
+        messageReadStacks.push(stack);
+        if (extractionReadCount([stack]) > 0) extractionProfiles.add(input.contentProfile);
         return baseSessionStore.messages(input);
       },
       async getSession(sessionID) {
@@ -897,6 +900,8 @@ describe("AgentRuntime background Memory extraction", () => {
     expect(extractionRequestCount).toBe(2);
     expect(extractionReadCount(messageReadStacks)).toBe(readsAfterPendingSchedule.messages);
     expect(extractionReadCount(sessionReadStacks)).toBe(readsAfterPendingSchedule.session);
+    // 快照在后台请求期间一直被持有，不能带上全量工具输出。
+    expect([...extractionProfiles]).toEqual(["index"]);
   });
 });
 

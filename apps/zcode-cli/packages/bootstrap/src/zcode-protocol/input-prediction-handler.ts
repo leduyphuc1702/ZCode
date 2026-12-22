@@ -190,7 +190,11 @@ export function createInputPredictionSessionLoader(input: {
   return async (sessionId) => {
     const record = input.sessions.get(sessionId);
     if (!record || !input.sessionStore) return null;
-    const messages = await input.sessionStore.messages({ sessionID: sessionId as SessionId });
+    // 预测只用可见文本，不需要工具输出和推理正文。
+    const messages = await input.sessionStore.messages({
+      sessionID: sessionId as SessionId,
+      contentProfile: "index",
+    });
     const selection =
       record.app.runtime.getSessionModelSelection() ?? record.restoredModelSelection;
     const callModel: InputPredictionModelCall | null = selection

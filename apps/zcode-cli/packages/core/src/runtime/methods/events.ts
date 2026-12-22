@@ -534,7 +534,11 @@ async function readExistingTimelineTiming(
   this: AgentRuntimeInternal,
   input: { partID: PartId; sessionID: SessionId },
 ): Promise<{ messageCreated?: number; partStarted?: number } | undefined> {
-  const messages = await this.sessionStore?.messages({ sessionID: input.sessionID });
+  // 只取 timeline part 的时间，不需要工具输出和推理正文。
+  const messages = await this.sessionStore?.messages({
+    sessionID: input.sessionID,
+    contentProfile: "index",
+  });
   if (!messages) return undefined;
   for (const message of messages) {
     const part = message.parts.find((candidate) => candidate.id === input.partID);

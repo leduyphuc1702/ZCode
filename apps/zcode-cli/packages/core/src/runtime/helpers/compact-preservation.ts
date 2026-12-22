@@ -18,7 +18,8 @@ export async function selectPersistedCompactTail(input: {
 }): Promise<{ preservedSegment?: CompactPreservedSegment; keptMessageCount: number }> {
   if (input.groupsPreserved <= 0) return { keptMessageCount: 0 };
   const [messages, session] = await Promise.all([
-    input.sessionStore.messages({ sessionID: input.sessionId }),
+    // 只按 info 和 part 类型选区间并返回 id，不需要工具输出和推理正文。
+    input.sessionStore.messages({ sessionID: input.sessionId, contentProfile: "index" }),
     input.sessionStore.getSession(input.sessionId),
   ]);
   const revert = session?.revert;

@@ -572,6 +572,8 @@ durable messages 用于 eligibility、message count 和 cursor。message count �
 durable UUID，调度时立即发起 messages 与当时 branch metadata 的读取，并用现有 active-branch
 selector 形成 durable 表示；再按 successful-turn boundary 截断。scheduler 只接收该已启动的
 snapshot promise，不保存未来才读取 SessionStore 的 factory。
+这次读取使用 `contentProfile: "index"`：上述判断只看 info、user text 和 Write/Edit 的 `file_path`，
+不看推理正文和工具输出。快照在后台模型请求期间一直被持有，不能带上整段历史的工具输出。
 
 pending/running 真正消费时不得重新查询 SessionStore 或当前 revert。调度后发生 Rewind 不取消、
 不改写已经冻结的 Extraction；Rewind 后的新 successful turn 冻结自己的新 active snapshot。

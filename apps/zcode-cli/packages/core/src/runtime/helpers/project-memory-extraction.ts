@@ -52,7 +52,12 @@ export function scheduleProjectMemoryExtraction(
   });
   const snapshotBoundaryMessageId = runtime.latestConversationMessageId;
   if (!snapshotBoundaryMessageId) return;
-  const durableMessages = runtime.sessionStore.messages({ sessionID: runtime.sessionId });
+  // 修复原因：每个成功 turn 都读一次全量历史，并在后台模型请求期间一直持有；长会话的工具输出
+  // 有几百 MB。判定只看 info、user text 和 Write/Edit 的 file_path，不需要这些正文。
+  const durableMessages = runtime.sessionStore.messages({
+    sessionID: runtime.sessionId,
+    contentProfile: "index",
+  });
   const session = runtime.sessionStore.getSession(runtime.sessionId);
   const snapshot = Promise.all([durableMessages, session]).then(
     ([messages, scheduledSession]): ProjectMemoryExtractionSnapshot => {
