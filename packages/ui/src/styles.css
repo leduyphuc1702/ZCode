@@ -254,6 +254,9 @@ body {
 /* === 主题变量 === */
 
 @theme {
+  /* 修复原因：linear 旋转按屏幕刷新率出帧，高刷屏上一个 16px 图标也会让整窗每秒合成一百多次。
+     steps 限制为每秒 30 帧，周期不变。 */
+  --animate-spin: spin 1s steps(30) infinite;
   /* 修复原因：Windows 的 Consolas 不含中文字形，Tailwind 默认栈最终会让中文落到宋体。
    * 保留各平台西文等宽字体，并在通用 monospace 前显式加入各平台 CJK 无衬线字体。 */
   --font-mono:
@@ -1045,7 +1048,8 @@ body {
     -webkit-background-clip: text;
     color: transparent;
     -webkit-text-fill-color: transparent;
-    animation: gradient-flow 4s linear infinite;
+    /* steps 按关键帧区间计算：扫光只在前 2 秒移动，60 步即每秒 30 帧；原因同 --animate-spin。 */
+    animation: gradient-flow 4s steps(60) infinite;
     will-change: background-position;
     transform: translateZ(0);
     backface-visibility: hidden;
