@@ -303,7 +303,7 @@ async function handleCompactSummaryStreamFailure(
     },
   };
   return runWithModelInvocationContext(invocationContext(fallbackRequest), () =>
-    input.model.generateText(cleanRequest(input.model, fallbackRequest)),
+    input.model.generateText(cleanRequest(fallbackRequest)),
   );
 }
 
@@ -312,30 +312,20 @@ function compactModelStream(
   request: CompactSummaryModelRequest,
 ): AsyncIterable<ModelStreamEvent> {
   return runWithModelInvocationContext(invocationContext(request), () =>
-    input.model.streamText(cleanRequest(input.model, request)),
+    input.model.streamText(cleanRequest(request)),
   );
 }
 
-function cleanRequest(model: Model, request: CompactSummaryModelRequest) {
-  // #1586 只为摘要覆盖推理档位；流式和非流式共用，不改会话模型。
-  const useMedium =
-    model.options.reasoningLevel !== "disabled" &&
-    model.options.reasoningLevel !== "none" &&
-    model.optionSpecs.reasoningLevel?.values.includes("medium");
+function cleanRequest(request: CompactSummaryModelRequest) {
+  // 修复原因：#1586 曾为摘要指定 medium。推理档位与主循环不同会让 provider 的消息前缀缓存失效，
+  // 整段历史按缓存写入重新计费，多出的费用远高于省下的推理输出。摘要沿用会话模型的档位。
   return {
     messages: request.messages,
     tools: request.tools,
     toolSearchEnabled: request.toolSearchEnabled,
     abortSignal: request.abortSignal,
-    ...(request.maxOutputTokens !== undefined || useMedium
-      ? {
-          options: {
-            ...(request.maxOutputTokens !== undefined
-              ? { maxOutputTokens: request.maxOutputTokens }
-              : {}),
-            ...(useMedium ? { reasoningLevel: "medium" } : {}),
-          },
-        }
+    ...(request.maxOutputTokens !== undefined
+      ? { options: { maxOutputTokens: request.maxOutputTokens } }
       : {}),
   };
 }

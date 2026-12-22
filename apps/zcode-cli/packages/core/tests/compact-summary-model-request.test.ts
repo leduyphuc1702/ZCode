@@ -34,12 +34,12 @@ type CompactSummaryTestRequest = ModelRequest &
 
 describe("runCompactSummaryModelRequest", () => {
   it.each([
-    { levels: ["medium", "xhigh"], selected: "xhigh", expected: "medium" },
-    { levels: ["high"], selected: "high", expected: undefined },
-    { levels: ["disabled", "medium"], selected: "disabled", expected: undefined },
+    { levels: ["medium", "xhigh"], selected: "xhigh" },
+    { levels: ["high"], selected: "high" },
+    { levels: ["disabled", "medium"], selected: "disabled" },
   ])(
-    "keeps compact effort local to both transports for $selected",
-    async ({ levels, selected, expected }) => {
+    "keeps the session effort on both transports for $selected",
+    async ({ levels, selected }) => {
       const { request } = createRequest({ maxOutputTokens: 128_000 });
       const { modelExecutor, generateText, streamText } = createScriptedModelExecutor({
         streamError: new Error("disconnected"),
@@ -52,7 +52,8 @@ describe("runCompactSummaryModelRequest", () => {
       await runCompactSummaryModelRequestWithModel({ model, request });
       for (const call of [streamText, generateText]) {
         expect(call).toHaveBeenCalledTimes(1);
-        expect(call.mock.calls[0]?.[0].options?.reasoningLevel).toBe(expected);
+        // 不带档位即沿用 model.options；一旦覆盖，主循环写入的消息前缀缓存就读不到。
+        expect(call.mock.calls[0]?.[0].options).toEqual({ maxOutputTokens: 128_000 });
       }
       expect(model.options.reasoningLevel).toBe(selected);
     },
