@@ -47,7 +47,8 @@ export async function readTopicResourceFromRelay(
     signal.throwIfAborted();
     if (metadata.totalChunks !== Math.ceil(metadata.bytes / TOPIC_RESOURCE_RELAY_CHUNK_BYTES))
       throw new Error("Invalid topic resource chunk count");
-    const chunks: Buffer[] = [];
+    // 384 KiB 整块按 3 字节对齐，只有末块可能带填充。复用已校验的原文，避免持有两份完整二进制。
+    let encoded = "";
     const hash = createHash("sha256");
     for (let index = 0; index < metadata.totalChunks; index++) {
       signal.throwIfAborted();
@@ -62,7 +63,7 @@ export async function readTopicResourceFromRelay(
       );
       if (bytes.length !== expected || bytes.toString("base64") !== dataBase64)
         throw new Error("Invalid topic resource chunk encoding or size");
-      chunks.push(bytes);
+      encoded += dataBase64;
       hash.update(bytes);
     }
     if (`sha256:${hash.digest("hex")}` !== metadata.checksum)
@@ -75,7 +76,7 @@ export async function readTopicResourceFromRelay(
       filename: metadata.fileName,
       mimeType: metadata.mime,
       sizeBytes: metadata.bytes,
-      dataBase64: Buffer.concat(chunks, metadata.bytes).toString("base64"),
+      dataBase64: encoded,
     };
   } catch (error) {
     // 清理不用已取消的 token；远端还有自己的 TTL 与断连回收，清理丢失不能交付半文件。

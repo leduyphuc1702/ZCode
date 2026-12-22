@@ -1053,6 +1053,17 @@ modules:
       - apps/zcode-cli/tools/prompt-trajectory/src/tool-search-comparison.ts
     layers: {domain: .}
     owner: agent
+  - id: topic-resource-relay-client
+    roots:
+      - packages/services/src/zcode-agent/topic-resource-relay-client
+      - packages/services/src/zcode-agent/topicResourceRelayClient.ts
+    managed: true
+    requires: [rpc, shared]
+    publicEntrypoints:
+      - packages/services/src/zcode-agent/topic-resource-relay-client/contract.ts
+      - packages/services/src/zcode-agent/topicResourceRelayClient.ts
+    layers: {adapters: .}
+    owner: services
   - id: window-topic-resource-relay
     roots:
       - packages/desktop/src/host/topic-resource-relay

@@ -3607,7 +3607,8 @@ export class BrowserGuestManager {
 
   private setupDownloadTracking(tab: ManagedTab, guest: GuestWebContents): void {
     tab.downloadCleanup?.();
-    if (!guest.session) return;
+    const session = guest.session;
+    if (!session) return;
     const listener = (_event: unknown, item: GuestDownloadItem, contents: GuestWebContents) => {
       if (contents !== guest || tab.guest !== guest || tab.lifecycle === "closed") return;
       const downloadId = `iab-download:${randomUUID()}`;
@@ -3634,8 +3635,8 @@ export class BrowserGuestManager {
         this.queuedDownloads.set(tab.tabId, queued);
       }
     };
-    guest.session.on("will-download", listener);
-    tab.downloadCleanup = () => guest.session?.removeListener("will-download", listener);
+    session.on("will-download", listener);
+    tab.downloadCleanup = () => session.removeListener("will-download", listener);
   }
 
   private waitForDownload(
@@ -4498,9 +4499,8 @@ export class BrowserGuestManager {
     }
     this.pendingDialogs.delete(tab.tabId);
     try {
-      // Electron 会在 renderer 卸载 <webview> 时先销毁 guest；此时 listener 已随对象释放，
-      // 再调用 session.removeListener 只会产生无意义的 "Object has been destroyed" 日志。
-      if (!guestDestroyed) tab.downloadCleanup?.();
+      // guest 销毁后共享 Session 仍然存活，必须通过注册时保存的 Session 清理监听。
+      tab.downloadCleanup?.();
     } catch (error) {
       // guest renderer 被 Chromium 杀死后，旧 session 的 removeListener 也会抛
       // "Object has been destroyed"；清理失败不能阻断替代 guest 的 CDP 重新绑定。

@@ -176,3 +176,16 @@
 - **远控 relay 互踢死循环**：两个桌面实例用同一账号连 relay，各约 22 次/分钟重连、无退避（另一实例当日 6000+ 次）。对应审计 `webRemoteControlTransport` 重连无退避项。
 - **renderer 每 ~25s 一波 10 次 `listTaskList`**（整轮 1189 次），对应审计 UI M6 版本号失效放大。
 - **main `taskBus.sessionRoutes` 2565 条**只增不减（约 250KB），对应审计 L4。
+
+### Preview 内存回归验收（UI-H2、MAIN-H1、远端附件）
+
+- Renderer 每个 service 的快照按最近访问顺序保留至多 20 条，JSON UTF-8 总量不超过 8 MiB。超限只影响复用，不裁剪返回值。并发请求共享 Promise，已淘汰项仍可走持久层或重新读取。持久层配额不变。
+- Electron main 在注册时保存 Session，在 guest 销毁或替换时仅移除自身的下载监听。已开始的下载仍可完成。
+- Host 逐块校验远端附件，保留原始 Base64，避免同时持有所有解码块及其合并副本。验收空文件、跨块、尾部补位、校验失败和取消。
+- 回归场景：同一 service 连续读取 320 个不同任务，检查缓存上限与淘汰后重读。共享 Session 的 100 个标签交替先销毁和先解绑，检查监听数恢复到初始值。
+
+```text
+Renderer → 快照缓存 → ETag RPC → 原样返回（缓存独立淘汰）
+Main → Session.on → guest detach → 同一 Session.removeListener
+Host → begin → chunk 校验 → SHA-256 → finish → 交付（失败时 cancel）
+```
