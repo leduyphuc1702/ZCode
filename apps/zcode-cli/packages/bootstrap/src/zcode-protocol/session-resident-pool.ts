@@ -227,6 +227,11 @@ export class SessionResidentPool {
     return this.inFlightDeactivations.get(sessionId) ?? Promise.resolve();
   }
 
+  /** 进程内没有协议请求在处理，也没有会话正在回收。 */
+  isQuiescent(): boolean {
+    return this.activeOperationCount === 0 && this.inFlightDeactivations.size === 0;
+  }
+
   operationCount(sessionId: string): number {
     return this.operationLeaseCounts.get(sessionId) ?? 0;
   }

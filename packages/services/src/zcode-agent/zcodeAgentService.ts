@@ -120,6 +120,7 @@ import {
   zcodePluginsMarketplaceMutationResultSchema,
   zcodePluginsOverviewResultSchema,
   zcodeProcessChildProcessesResultSchema,
+  zcodeProcessIdleStateResultSchema,
   type ZCodeProcessChildProcess,
   zcodeSkillsReferenceCatalogResultSchema,
   zcodeMcpReadResourceResultSchema,
@@ -470,6 +471,8 @@ const PLUGIN_MANAGEMENT_WORKSPACE_DIR_NAME = "plugin-workspace";
 // 状态探测会连带保留 MCP 子进程，优先回收。管理请求有独立队列，均不作用于聊天进程。
 const MCP_STATUS_IDLE_TIMEOUT_MS = 60_000;
 const PLUGIN_MANAGEMENT_IDLE_TIMEOUT_MS = 2 * 60_000;
+const CHAT_IDLE_TIMEOUT_MS = 5 * 60_000;
+const IDLE_STATE_REQUEST_TIMEOUT_MS = 5_000;
 // 官方 Claude marketplace 首次接入需要 clone/copy GitHub 仓库，30s 默认协议超时会杀掉健康 agent。
 // 插件市场管理属于低频网络 I/O 操作，单独放宽超时，不影响普通会话消息的实时失败边界。
 const PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS = 5 * 60_000;
@@ -1150,9 +1153,9 @@ type CreateZCodeAgentServiceOptions = CreateZCodeAgentServiceBaseOptions &
 
 interface CreateZCodeAgentServiceBaseOptions extends Omit<
   ZCodeAgentProcessManagerOptions,
-  "idleTimeoutMs"
+  "idleTimeoutMs" | "confirmIdle"
 > {
-  /** 仅供 MCP 状态探测进程使用，不能把空闲回收传给 chat。 */
+  /** 仅供 MCP 状态探测进程使用；chat 的空闲回收必须先经 confirmIdle 确认。 */
   mcpStatusIdleTimeoutMs?: number;
   /** Desktop Host 注入：Agent 插件推荐事实在此单点转成插件业务埋点。 */
   reportPluginTelemetryEvent?: (event: RendererTelemetryEventPayload) => void;
@@ -1420,7 +1423,20 @@ function assertNoHostOnlyWorktreeFields(envelope: CommandEnvelope): void {
 export function createZCodeAgentService(
   options?: CreateZCodeAgentServiceOptions,
 ): IZCodeAgentService & { disposeAllAndWait(): Promise<void> } {
-  const processManager = new ZCodeAgentProcessManager(options);
+  const processManager = new ZCodeAgentProcessManager({
+    ...options,
+    idleTimeoutMs: CHAT_IDLE_TIMEOUT_MS,
+    // 旧 CLI 不认识该方法时请求失败，按不空闲保留进程。
+    confirmIdle: async (client) =>
+      (
+        await client.request(
+          zcodeProtocolMethods.processIdleState,
+          {},
+          zcodeProcessIdleStateResultSchema,
+          { timeoutMs: IDLE_STATE_REQUEST_TIMEOUT_MS, lifecycle: "observation" },
+        )
+      ).idle,
+  });
   // Windows indicator 与 macOS producer lifecycle client 共用已校验、去重的 sideband facts。
   const cuaOperationTurnTracker =
     options?.cuaOperationStateReporter || options?.onCuaPipSessionLifecycle
@@ -1598,6 +1614,7 @@ export function createZCodeAgentService(
     target: ZCodeAgentWorkspaceTarget,
     sessionId?: string,
   ): void {
+    processManager.noteClientAcquired(client);
     let workspaces = clientWorkspaces.get(client);
     if (!workspaces) clientWorkspaces.set(client, (workspaces = new Map()));
     const key = resolveWorkspaceKey(target);

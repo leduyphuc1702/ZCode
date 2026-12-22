@@ -25,7 +25,11 @@ import type {
   SessionId,
   WorkspaceId,
 } from "@zcode/contracts";
-import { zcodeProtocolMethods, type ZCodeProtocolMessage } from "@zcode/shared";
+import {
+  zcodeProcessIdleStateResultSchema,
+  zcodeProtocolMethods,
+  type ZCodeProtocolMessage,
+} from "@zcode/shared";
 import {
   V4_METHODS,
   conversationTopic,
@@ -801,6 +805,15 @@ async function bootServer(
   return { server, store, createdApps, sessions };
 }
 
+async function isProcessIdle(server: ZCodeProtocolAgentServer): Promise<boolean> {
+  const result = await requestResult(server, {
+    id: "idle-state",
+    method: zcodeProtocolMethods.processIdleState,
+    params: {},
+  });
+  return zcodeProcessIdleStateResultSchema.parse(result).idle;
+}
+
 // subscribe response 严格 ACK-only；initial snapshot 走 request-scoped post-response
 // outbox（response line 之后的 owned notification），此处解析出来一并返回。
 async function subscribeConversation(
@@ -885,10 +898,13 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
       });
       v4SessionsIndexSubscribeResultSchema.parse(indexResult);
       server.takePostResponseMessages("idx-sub");
+      // 被动的列表订阅不占用进程。
+      expect(await isProcessIdle(server)).toBe(true);
 
       const subscribed = await subscribeConversation(server, "conv-sub", "conn-desktop");
       expect(sessions.has(SESSION_ID)).toBe(true);
       expect(createdApps).toHaveLength(1);
+      expect(await isProcessIdle(server)).toBe(false);
 
       // conversation 订阅者在场时不得开始 idle TTL。
       server.rebalanceResidentSessions();
@@ -909,6 +925,8 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
       clock.advance(99);
       server.rebalanceResidentSessions();
       expect(sessions.has(SESSION_ID)).toBe(true);
+      // 查询本身不续期：下面再过 1ms 仍按原 TTL 到期。
+      expect(await isProcessIdle(server)).toBe(false);
       clock.advance(1);
       server.rebalanceResidentSessions();
       expect(sessions.has(SESSION_ID)).toBe(false);
@@ -917,6 +935,7 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
           context: { sessionResidentPool?: { waitForDeactivation(id: string): Promise<void> } };
         }
       ).context.sessionResidentPool?.waitForDeactivation(SESSION_ID);
+      expect(await isProcessIdle(server)).toBe(true);
 
       // 列表订阅者没有收到 session.removed（侧边栏项必须原样保留）。
       const removedFrames = indexFrames

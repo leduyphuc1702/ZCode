@@ -403,6 +403,16 @@ export class ZCodeProtocolAgentServer {
     );
   }
 
+  /** Host 回收整个进程前的准入事实；被动的列表与配置订阅不算占用。 */
+  private isProcessIdle(): boolean {
+    return (
+      this.context.sessions.size === 0 &&
+      !this.context.sessionCreationIds?.size &&
+      this.context.sessionResidentPool?.isQuiescent() === true &&
+      this.context.v4Gateway?.hasActiveConversations() === false
+    );
+  }
+
   /** 低频 sampler 兜底入口；正常收敛由每个协议 request 的 operation lease 释放触发。 */
   rebalanceResidentSessions(): void {
     this.context.sessionResidentPool?.rebalance();
@@ -615,7 +625,9 @@ export class ZCodeProtocolAgentServer {
       // subscribe hydration、workspace 配置与 resume 都可能跨 await。若只看
       // session 当前状态，sampler 会在 handler 持有旧 record 时把它关闭。进程级 lease
       // 覆盖整个 request；能识别的 sessionIds 额外用于冷恢复闸门与 LRU touch。
-      const lifecycleQuery = request.method === zcodeProtocolMethods.sessionLifecycleGetState;
+      const lifecycleQuery =
+        request.method === zcodeProtocolMethods.sessionLifecycleGetState ||
+        request.method === zcodeProtocolMethods.processIdleState;
       const lifecycleMutation =
         request.method === zcodeProtocolMethods.sessionLifecycleEnsureReady ||
         request.method === zcodeProtocolMethods.sessionLifecycleStop ||
@@ -968,6 +980,8 @@ export class ZCodeProtocolAgentServer {
         return await getPluginsOverview(this.context, request.params);
       case zcodeProtocolMethods.processChildProcesses:
         return listChildProcesses(this.context.deps.mcpTelemetry?.listProcesses() ?? []);
+      case zcodeProtocolMethods.processIdleState:
+        return { idle: this.isProcessIdle() };
       case zcodeProtocolMethods.runtimeCapabilities: {
         const params = zcodeRuntimeCapabilitiesParamsSchema.parse(request.params ?? {});
         // 旧 Host 的严格 schema 不接收新增字段；先协商，再发布目录来源。

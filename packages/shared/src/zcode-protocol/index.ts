@@ -738,6 +738,9 @@ export const zcodeProcessResourceSampleSchema = z
   .strict();
 export type ZCodeProcessResourceSample = z.infer<typeof zcodeProcessResourceSampleSchema>;
 
+export const zcodeProcessIdleStateParamsSchema = z.object({}).strict();
+export const zcodeProcessIdleStateResultSchema = z.object({ idle: z.boolean() }).strict();
+
 export const zcodeProcessChildProcessesParamsSchema = z.object({}).strict();
 export const zcodeProcessChildProcessSchema = z
   .object({
@@ -4561,6 +4564,7 @@ export const zcodeProtocolMethods = {
   sessionUsage: "session/usage",
   // 资源管理器：CLI 回报其 MCP 子进程 pid 与插件归属（纯内存，无 I/O），采样在 Host 侧完成。
   processChildProcesses: "process/childProcesses",
+  processIdleState: "process/idleState",
   processNetworkCapture: "process/networkCapture",
   interactionRequestPermission: "interaction/requestPermission",
   interactionRequestUserInput: "interaction/requestUserInput",

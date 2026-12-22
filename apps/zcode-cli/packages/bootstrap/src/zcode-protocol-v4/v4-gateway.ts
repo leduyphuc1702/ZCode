@@ -3095,6 +3095,14 @@ export class ConversationV4Gateway {
    * 内存诊断计数器。只读 size，不触碰状态。
    * detachedLive 用于观察子 session publisher 是否随父 session 释放。
    */
+  /** 仍有订阅者、历史打开、投影恢复或运行中子会话时，进程不能按空闲回收。 */
+  hasActiveConversations(): boolean {
+    if (this.hydrationInFlight.size > 0 || this.historyOpenings.size > 0) return true;
+    if (this.detachedLiveSessions.size > 0) return true;
+    for (const publisher of this.publishers.values()) if (publisher.hasSubscribers()) return true;
+    return false;
+  }
+
   collectMemoryDiagnostics(): Record<string, number> {
     return {
       publishers: this.publishers.size,

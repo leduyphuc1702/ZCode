@@ -93,9 +93,14 @@ export interface ZCodeAgentProcessManagerOptions {
   /**
    * 空闲回收阈值：连接上没有请求在飞持续超过该时长，就主动回收整棵进程树，
    * 下次 getClient 透明重新拉起。只给 mcp-status 这类“按需探测、进程内挂着 MCP 子进程”
-   * 的控制面 lane 使用；chat 不启用。
+   * 的控制面 lane 单独使用；chat 可能有不发请求的会话在运行，必须同时提供 confirmIdle。
    */
   idleTimeoutMs?: number;
+  /**
+   * 到达空闲阈值后向 Agent 确认能否回收。返回 false 或失败时保留进程并重新计时；
+   * 确认期间出现新请求或连接取用时放弃回收。
+   */
+  confirmIdle?: (client: ZCodeProtocolClient) => Promise<boolean>;
   /**
    * 仅当默认进程 cwd 等于目标 workspace 且该目录不可用时使用。
    * 业务 workspacePath/workspaceKey 不随 cwd 兜底改变。
@@ -582,6 +587,7 @@ export class ZCodeAgentProcessManager {
   private readonly spawnFallbackCwd: string | undefined;
   private readonly lane: string | undefined;
   private readonly idleTimeoutMs: number | undefined;
+  private readonly confirmIdle: ZCodeAgentProcessManagerOptions["confirmIdle"];
   private readonly runtimeRestartedEmitter = new Emitter<ZCodeAgentRuntimeRestartedEvent>();
   private readonly runtimeLifecycleEmitter = new Emitter<ZCodeAgentRuntimeLifecycleEvent>();
   private readonly runtimeExitedEmitter = new Emitter<ZCodeAgentRuntimeExitedEvent>();
@@ -607,6 +613,7 @@ export class ZCodeAgentProcessManager {
     this.lane = options?.lane?.trim() || undefined;
     this.idleTimeoutMs =
       options?.idleTimeoutMs && options.idleTimeoutMs > 0 ? options.idleTimeoutMs : undefined;
+    this.confirmIdle = options?.confirmIdle;
   }
 
   private processKey(params: RuntimeWorkspace): string {
@@ -717,6 +724,17 @@ export class ZCodeAgentProcessManager {
   }
 
   /**
+   * 调用方取得 client 后可能先做其他异步准备再发请求。只看在飞请求会在这段空隙回收进程，
+   * 使随后的请求失败，所以每次取用都重新计时。
+   */
+  noteClientAcquired(client: ZCodeProtocolClient): void {
+    if (!this.confirmIdle) return;
+    for (const [workspaceKey, managed] of this.processesByWorkspaceKey) {
+      if (managed.client === client) this.scheduleIdleReclaim(workspaceKey, managed);
+    }
+  }
+
+  /**
    * 空闲回收：每次在飞请求归零就重置计时；到点时若仍无请求在飞且该进程仍是当前活跃实例，
    * 主动回收整棵进程树（含挂在其下的 MCP 子进程）。归因为 expected/idle-timeout，
    * 不会被监控当作崩溃。到点时有新请求在飞则什么都不做，等下一次归零重新计时。
@@ -726,20 +744,24 @@ export class ZCodeAgentProcessManager {
       return;
     }
     this.clearIdleTimer(managed);
-    const timer = setTimeout(() => {
-      delete managed.idleTimer;
-      if (this.disposed || managed.exited) {
-        return;
-      }
-      if (this.processesByWorkspaceKey.get(workspaceKey) !== managed) {
-        return;
-      }
+    const canReclaim = () =>
+      !this.disposed &&
+      !managed.exited &&
+      this.processesByWorkspaceKey.get(workspaceKey) === managed &&
+      managed.client.pendingOperationRequestCount === 0 &&
       // 自定义 Agent 的旧启动请求可能先结清，再继续数据库准备；无在飞 RPC 不代表迁移空闲。
-      if (
-        managed.client.pendingOperationRequestCount > 0 ||
-        managed.client.storageStartup.isWaiting
-      ) {
-        return;
+      !managed.client.storageStartup.isWaiting;
+    const timer = setTimeout(async () => {
+      delete managed.idleTimer;
+      if (!canReclaim()) return;
+      if (this.confirmIdle) {
+        const idle = await this.confirmIdle(managed.client).catch(() => false);
+        // 确认期间的请求结清或连接取用会重新计时，由新的计时器接手。
+        if (!canReclaim() || managed.idleTimer) return;
+        if (!idle) {
+          this.scheduleIdleReclaim(workspaceKey, managed);
+          return;
+        }
       }
       log("ZCode agent process idle timeout; reclaiming", {
         workspaceKey,
