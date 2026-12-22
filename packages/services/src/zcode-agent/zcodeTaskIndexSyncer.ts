@@ -60,6 +60,8 @@ const MAX_PENDING_TOPIC_BYTES = 32 * 1024 * 1024;
 const INITIAL_BASELINE_SEED_BATCH_SIZE = 64;
 const PROVIDER_NOT_READY_RETRY_MS = 5_000;
 const TOPIC_SUBSCRIBE_WARN_INTERVAL_MS = 60_000;
+/** 只有活动时间变化时，同一会话两次写 task index 的最短间隔。 */
+const ACTIVITY_WRITE_INTERVAL_MS = 5_000;
 
 type TopicSubscribeReason =
   | "initial"
@@ -181,6 +183,17 @@ interface CreateZCodeTaskIndexSyncerOptions {
 /** phase 终态集合（sessions-index 的 conflated 最新态里判定迁移用）。 */
 function isTerminalPhase(phase: SessionPhase): boolean {
   return phase === "completedSuccess" || phase === "completedInterrupted" || phase === "error";
+}
+
+/** 两份摘要写进 task index 的事实只差活动时间。 */
+function differsOnlyInActivity(previous: SessionSummary, next: SessionSummary): boolean {
+  return (
+    previous.title === next.title &&
+    previous.titleSource === next.titleSource &&
+    previous.lastOutcome === next.lastOutcome &&
+    previous.createdAt === next.createdAt &&
+    previous.parentSessionId === next.parentSessionId
+  );
 }
 
 function resolveTerminalUnreadSignal(
@@ -612,7 +625,35 @@ export function createZCodeTaskIndexSyncer(
     taskFacts.refresh({ ...target, taskId: target.sessionId });
   const mutateSessionFacts = (target: ZCodeAgentSessionTarget, intent: TaskFactMutation) =>
     taskFacts.mutate({ ...target, taskId: target.sessionId }, intent);
-  const mirrorSummary = taskFacts.ingest;
+  // 修复原因：运行中的会话每个事件都会推进 lastActivityAt，原来逐帧写库，一秒约两次，
+  // 每次都改写任务行和三个含时间列的索引。侧栏按 sessions-index 的时间排序，不读这里的值，
+  // 所以只差活动时间的摘要合并为定时写最新一份；其他事实立即写，并取代待写的时间。
+  const pendingActivityWrites = new Map<string, ReturnType<typeof setTimeout>>();
+  const activityKey = (target: ZCodeAgentWorkspaceTarget, sessionId: string) =>
+    JSON.stringify([resolveWorkspaceKey(target), sessionId]);
+  const cancelActivityWrite = (target: ZCodeAgentWorkspaceTarget, sessionId: string): void => {
+    const key = activityKey(target, sessionId);
+    clearTimeout(pendingActivityWrites.get(key));
+    pendingActivityWrites.delete(key);
+  };
+  const mirrorSummary: typeof taskFacts.ingest = (target, summary) => {
+    cancelActivityWrite(target, summary.sessionId);
+    return taskFacts.ingest(target, summary);
+  };
+  const scheduleActivityWrite = (state: WorkspaceIngestState, sessionId: string): void => {
+    const key = activityKey(state.target, sessionId);
+    if (pendingActivityWrites.has(key)) return;
+    const timer = setTimeout(() => {
+      pendingActivityWrites.delete(key);
+      const latest = isLiveState(state) ? state.summaries.get(sessionId) : undefined;
+      if (!latest) return;
+      void mirrorSummary(state.target, latest).catch((error) =>
+        logger.warn(undefined, "同步 CLI 会话活动时间失败", error),
+      );
+    }, ACTIVITY_WRITE_INTERVAL_MS);
+    timer.unref?.();
+    pendingActivityWrites.set(key, timer);
+  };
 
   /** phase 终态迁移 → sqlite status 收敛 + 广播 + 回源正文索引。 */
   function applyTerminalTransition(
@@ -726,6 +767,8 @@ export function createZCodeTaskIndexSyncer(
     const title = next.title.trim();
     if (title && (previous === undefined || previous.title !== next.title)) {
       applyTitleChange(target, next);
+    } else if (previous && differsOnlyInActivity(previous, next)) {
+      scheduleActivityWrite(state, next.sessionId);
     } else {
       void mirrorSummary(target, next).catch((error) =>
         logger.warn(undefined, "同步 CLI 会话事实失败", error),
@@ -1116,6 +1159,7 @@ export function createZCodeTaskIndexSyncer(
       }
       // 只有 CLI 明确删除事件才写删除事实；snapshot 缺席不能据此删除任务。
       state.summaries.delete(delta.sessionId);
+      cancelActivityWrite(state.target, delta.sessionId);
       const target = sessionTargetFrom(state.target, delta.sessionId);
       void taskFacts
         .removed({
@@ -1847,6 +1891,9 @@ export function createZCodeTaskIndexSyncer(
 
     disposeAll(): void {
       disposed = true;
+      // 未写的只有活动时间；下次启动的基线快照会补齐。
+      for (const timer of pendingActivityWrites.values()) clearTimeout(timer);
+      pendingActivityWrites.clear();
       for (const state of workspaceIngests.values()) {
         state.indexSubscriptionGeneration += 1;
         state.configSubscriptionGeneration += 1;

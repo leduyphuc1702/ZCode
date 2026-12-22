@@ -29,6 +29,8 @@ zcode --prompt "继续检查上一步的文件" --resume sess_example --cwd /abs
 
 需要分析数据库时使用只读连接；备份活跃 SQLite 数据库使用 SQLite backup API，或先停止相关进程并处理 WAL 文件。只复制主文件可能漏掉尚未 checkpoint 的记录。
 
+会话数据库以 WAL + `synchronous = NORMAL` 运行：提交不逐次 fsync，只在 checkpoint 时落盘。进程崩溃不丢已提交的数据；断电或系统崩溃可能丢失最近一次 checkpoint 之后的提交，但不会损坏数据库。迁移期间使用默认的 FULL。
+
 JSON 中的 `usage` 反映本次输出提供的用量统计。不同 provider 对缓存和推理 token 的上报可能不同，缺失值不等于零。不要用本次结果推算整段会话、后台任务或账号账单。
 
 TUI 的斜杠命令与 headless 分发不同。自动化切换会话使用 `--resume`，模型使用[配置文件](03-config.md)，不要默认把 TUI 中的所有斜杠命令塞进 `--prompt` 都会执行。

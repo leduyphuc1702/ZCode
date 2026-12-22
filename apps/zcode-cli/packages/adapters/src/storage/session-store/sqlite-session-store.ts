@@ -284,6 +284,10 @@ export class SqliteSessionStore
         dbPath,
         migrationOptions ?? { lockWaitTimeoutMs: startupLockTimeoutMs },
       );
+      // 修复原因：默认的 FULL 每次提交都 fsync。工具进度和活动时间一秒提交多次，每次都要
+      // 落盘整页，实际写盘量是 WAL 的数倍。WAL + NORMAL 只在 checkpoint 时 fsync：断电可能丢最后
+      // 几次提交，但库不会损坏；进程崩溃不丢数据。迁移仍在默认的 FULL 下完成。
+      db.exec("pragma synchronous = normal");
       return new SqliteSessionStore(db, dbPath, options, migration);
     } catch (error) {
       try {

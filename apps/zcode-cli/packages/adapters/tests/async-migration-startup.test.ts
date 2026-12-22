@@ -153,6 +153,18 @@ describe("Todo144：迁移启动状态与真实 SQLite 锁", () => {
   });
 });
 
+it("业务连接用 WAL + NORMAL，提交不逐次 fsync", async () => {
+  const { SqliteSessionStore } =
+    await import("../src/storage/session-store/sqlite-session-store.js");
+  const dir = await mkdtemp(join(tmpdir(), "zcode-store-synchronous-"));
+  dirs.push(dir);
+  const store = await SqliteSessionStore.open({ dbPath: join(dir, "db.sqlite") });
+  const { db } = store as unknown as { db: DatabaseSync };
+  dbs.push(db);
+  expect(db.prepare("pragma journal_mode").get()).toEqual({ journal_mode: "wal" });
+  expect(db.prepare("pragma synchronous").get()).toEqual({ synchronous: 1 });
+});
+
 it("openStartup 保留迁移原始错误，即使 close 也失败", async () => {
   const { SqliteSessionStore } =
     await import("../src/storage/session-store/sqlite-session-store.js");

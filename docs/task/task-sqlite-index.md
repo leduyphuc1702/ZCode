@@ -169,6 +169,12 @@ Indexes cover active workspace list queries, pinned list queries, archived list 
 ## Runtime Rules
 
 - Writes are serialized per `(workspace_key, task_id)` to avoid concurrent metadata overwrites.
+- A running session advances `lastActivityAt` on every event. When a sessions-index summary differs
+  from the previous one only in activity time, the syncer writes the latest summary at most once
+  every 5 seconds per session. Title, outcome, terminal phase, creation and deletion are written
+  immediately and replace a pending activity write. `updated_at` / `cli_updated_at` can therefore lag
+  by up to 5 seconds while a session runs; the sidebar sorts by the live sessions-index value and is
+  not affected.
 - `unread_at` is the current unread membership/CAS marker. `last_unread_at` is an internal
   allocation watermark that survives clearing `unread_at`; repository writes allocate each new
   unread marker above that watermark so same-millisecond writes and clock rollback cannot reuse
